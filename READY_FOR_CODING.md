@@ -11,7 +11,10 @@ Connect your remote tools (Cursor, Aider, OpenWebUI) using these exact settings:
 - **Model Name:** `gemma-4`
 - **Auth Token:** `founder-mode-unlocked`
 
-### **Zed settings.json Config**
+### **The Token Trilogy (Key Definitions)**
+- **Max Tokens (256,000):** The **Total Context Window**. This is the "Desk Space." It includes your whole chat history + all code files the model "sees" at once.
+- **Max Completion Tokens (32,768):** The **Single Response Limit**. This is the "Pitcher Size." It limits how much the model can "pour out" (type) in a single turn.
+- **Max Output Tokens (32,768):** This is the **Hardware/Internal Label** for the Completion limit (used by Ollama/Gemma). In Zed, use `max_output_tokens` or `max_completion_tokens` interchangeably.
 Copy this into your Zed settings (`Cmd+,`) to enable the Agent with full capabilities:
 
 ```json

@@ -55,6 +55,12 @@ Our experiment with **1T-parameter MoE models** (GLM-5.1, Kimi K2.5) proved that
 ---
 
 ## 4. 🎛️ Performance Tuning (A100 80GB)
+
+### **The Token Trilogy (Key Definitions)**
+- **Max Tokens (256,000):** The **Total Context Window**. This is the "Desk Space." It includes your whole chat history + all code files the model "sees" at once.
+- **Max Completion Tokens (32,768):** The **Single Response Limit**. This is the "Pitcher Size." It limits how much the model can "pour out" (type) in a single turn.
+- **Max Output Tokens (32,768):** This is the **Hardware/Internal Label** for the Completion limit (used by Ollama/Gemma). In Zed, use `max_output_tokens` or `max_completion_tokens` interchangeably.
+
 To get **100 tokens/sec** from Gemma 4:
 - **`OLLAMA_NUM_PARALLEL=4`**: Best for multi-agent workflows (Aider/Cursor).
 - **`OLLAMA_KEEP_ALIVE=24h`**: Keeps the GPU hot between tasks.
