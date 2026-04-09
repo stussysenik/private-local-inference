@@ -1,0 +1,33 @@
+# Infrastructure Ignore Pattern (MTS-Standard)
+
+# Virtual Environments
+.venv/
+venv/
+ENV/
+
+# Model Weights (GGUF, Safetensors, etc.)
+*.gguf
+*.bin
+*.pt
+*.safetensors
+*.onnx
+
+# Local Databases & Telemetry
+*.duckdb
+*.duckdb.wal
+
+# Environment & Secrets
+.env
+.env.local
+.hf_token
+
+# Large Cache Folders
+.cache/
+__pycache__/
+.ipynb_checkpoints/
+
+# System Logs
+*.log
+*.pid
+tailscaled.log
+vllm-gateway.log
