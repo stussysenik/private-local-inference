@@ -4,7 +4,14 @@
 ---
 
 ## 1. 🏎️ Quick Start: The "Daily Driver" (Gemma 4)
-Gemma 4 (31B) is the current **Sweet Spot** for 80GB VRAM. It fits entirely in memory, leaving 65GB for KV Cache (long context).
+Gemma 4 (31B) is the current **Sweet Spot** for 80GB VRAM.
+
+### **Gemma 4 Specs**
+- **Context Window:** 256,000 tokens (256K)
+- **Max Output:** 32,768 tokens (32K)
+- **Multimodal:** **Native Vision Support** (No separate adapter needed)
+- **Agentic:** Native Parallel Tool Calls & Prompt Caching
+- **Reasoning:** Supports `<|think|>` mode for deep logic tasks.
 
 ### **Step 1: Installation**
 ```bash

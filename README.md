@@ -44,9 +44,9 @@ Use this for **Sub-Second Latency** on coding tasks.
 ## 3. The Model Swarm (Tiers)
 The swarm is configured for high-frequency swapping with a **10-minute keep-alive**.
 
-| Tier | Model | Context | Primary Use Case |
-| :--- | :--- | :--- | :--- |
-| **Fast** | `gemma-4` | 32k | Daily coding, unit tests, rapid refactoring. |
+| Tier | Model | Context | Primary Use Case | Features |
+| :--- | :--- | :--- | :--- | :--- |
+| **Fast** | `gemma-4` | 256k | Daily coding, unit tests, rapid refactoring. | Native Vision, Parallel Tool Calls, Prompt Caching, Thinking Mode |
 | **Deep** | `glm-5.1` | 128k | Architectural planning, deep reasoning, logic audits. |
 | **Vision** | `kimi-k2.5` | 256k | Video-to-code, complex UI/UX analysis. |
 
