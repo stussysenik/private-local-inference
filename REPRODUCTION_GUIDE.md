@@ -65,6 +65,14 @@ To get **100 tokens/sec** from Gemma 4:
 - **`OLLAMA_NUM_PARALLEL=4`**: Best for multi-agent workflows (Aider/Cursor).
 - **`OLLAMA_KEEP_ALIVE=24h`**: Keeps the GPU hot between tasks.
 - **`OLLAMA_FLASH_ATTENTION=1`**: Essential for the A100 architecture.
+- **`OLLAMA_ORIGINS="*"`**: **CRITICAL.** Without this, modern clients (OpenCode, Zed, Bun) will receive a `403 Forbidden` error because of the `Origin` header.
+
+### **🌐 Nginx "Silent 403" Bypass**
+If your client still gets a 403, Nginx must strip the `Origin` and `Referer` headers before proxying to Ollama:
+```nginx
+proxy_set_header Origin "";
+proxy_set_header Referer "";
+```
 
 ---
 

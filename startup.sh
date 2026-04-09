@@ -6,6 +6,7 @@ export PATH=$PATH:/home/ubuntu/.local/bin:/usr/local/cuda/bin
 export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/cuda/lib64
 export OLLAMA_KEEP_ALIVE=10m
 export OLLAMA_NUM_PARALLEL=4
+export OLLAMA_ORIGINS="*"
 
 VENV_PATH="/home/ubuntu/models/private-local-inference/.venv"
 PYTHON_BIN="$VENV_PATH/bin/python3"
