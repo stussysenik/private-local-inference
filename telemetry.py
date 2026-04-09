@@ -11,7 +11,12 @@ class TokenLog(BaseModel):
     timestamp: float = Field(default_factory=time.time)
     prompt_tokens: int
     completion_tokens: int
+    ttft_ms: float = 0.0  # Time to First Token
+    tpot_ms: float = 0.0  # Time per Output Token
     total_time_ms: float
+    vram_used_mib: int = 0
+    gpu_temp_c: int = 0
+    cache_hit: bool = False
     cost_equivalent_usd: Optional[float] = None
 
 class TelemetryEngine:
@@ -28,7 +33,12 @@ class TelemetryEngine:
                     timestamp DOUBLE,
                     prompt_tokens INTEGER,
                     completion_tokens INTEGER,
+                    ttft_ms DOUBLE,
+                    tpot_ms DOUBLE,
                     total_time_ms DOUBLE,
+                    vram_used_mib INTEGER,
+                    gpu_temp_c INTEGER,
+                    cache_hit BOOLEAN,
                     cost_equivalent_usd DOUBLE
                 )
             """)
