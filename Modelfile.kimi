@@ -1,0 +1,2 @@
+FROM /home/ubuntu/models/Kimi-K2.5-GGUF/UD-TQ1_0/Kimi-K2.5-UD-TQ1_0-00001-of-00006.gguf
+ADAPTER /home/ubuntu/models/Kimi-K2.5-GGUF/mmproj-Kimi-K2.5-F16.gguf

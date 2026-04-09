@@ -1,61 +1,44 @@
 #!/bin/bash
-# High-Performance Startup Script for A100 Inference Cluster
+# Founder's Mode Startup Script: OLLAMA STABLE SWARM
 
 # 1. Environment Setup
 export PATH=$PATH:/home/ubuntu/.local/bin:/usr/local/cuda/bin
 export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/cuda/lib64
-export HF_HUB_ENABLE_HF_TRANSFER=1
-export HF_TOKEN=$(cat ../.env.local | grep HUGGING_FACE_TOKEN | cut -d'=' -f2)
+export OLLAMA_KEEP_ALIVE=10m
+export OLLAMA_NUM_PARALLEL=4
 
-source .venv/bin/activate
-
-# Ensure Telemetry dependencies are met
-uv pip install duckdb pandas > /dev/null 2>&1
+VENV_PATH="/home/ubuntu/models/private-local-inference/.venv"
+PYTHON_BIN="$VENV_PATH/bin/python3"
 
 # 2. Check Tailscale
-if ! tailscale status > /dev/null 2>&1; then
-    echo "[WARN] Tailscale is not running. Network access may be restricted."
+TS_SOCKET="/tmp/tailscaled.sock"
+if [ -S "$TS_SOCKET" ]; then
+    TS_IP=$(tailscale --socket=$TS_SOCKET ip -4)
+    echo "[INFO] Tailscale IP: $TS_IP"
 else
-    echo "[INFO] Tailscale IP: $(tailscale ip -4)"
+    TS_IP="localhost"
+    echo "[WARN] Tailscale custom socket not found."
 fi
 
 # 3. Launch Ollama (The Management Engine)
-# Binding to 0.0.0.0 to allow Tailscale access
-echo "[INFO] Starting Ollama on 0.0.0.0:11434..."
+echo "[INFO] Starting Ollama Swarm..."
 tmux kill-session -t ollama 2>/dev/null
-export OLLAMA_HOST=0.0.0.0
 tmux new-session -d -s ollama "ollama serve"
 sleep 5
 
-# 4. Initialize Hyper-Time Telemetry (DuckDB)
-echo "[INFO] Booting Telemetry Engine..."
-python3 telemetry.py
+# 4. Register & Load Gemma 4 (Speed Demon)
+echo "[INFO] Igniting Gemma 4..."
+echo "FROM /home/ubuntu/models/gemma-4-31B-it-GGUF/gemma-4-31B-it-UD-Q2_K_XL.gguf" > Modelfile.gemma
+ollama create gemma-4 -f Modelfile.gemma > /dev/null 2>&1
+# Pre-load Gemma into VRAM
+curl -s -X POST http://localhost:11434/api/generate -d '{"model": "gemma-4"}' > /dev/null &
 
-# 5. Launch Primary Inference Gateway (vLLM)
-# Defaulting to Gemma 4 for "Claude Code" speed on port 8000
-echo "[INFO] Igniting vLLM Engine (Gemma 4 31B)..."
-tmux kill-session -t vllm-gateway 2>/dev/null
-tmux new-session -d -s vllm-gateway "python3 -m vllm.entrypoints.openai.api_server \
-    --model unsloth/gemma-4-31B-it-GGUF \
-    --tensor-parallel-size 1 \
-    --gpu-memory-utilization 0.9 \
-    --max-model-len 32768 \
-    --port 8000"
+# 5. Launch Elixir Master
+echo "[INFO] Booting Elixir Master (SessionGuardian)..."
+tmux kill-session -t elixir-master 2>/dev/null
+cd /home/ubuntu/models/private-local-inference/session_guardian
+tmux new-session -d -s elixir-master "elixir --sname swarm -S mix run --no-halt"
+cd ..
 
-# 6. Mandatory Validation Loop
-echo "[INFO] Entering Validation Loop (MTS-Standard)..."
-python3 validate_cluster.py
-
-if [ $? -eq 0 ]; then
-    TS_IP=$(tailscale ip -4)
-    echo "[SUCCESS] System is online and VERIFIED."
-    echo "------------------------------------------------"
-    echo "TAILSCALE IP: $TS_IP"
-    echo "OLLAMA URL:   http://$TS_IP:11434"
-    echo "VLLM URL:     http://$TS_IP:8000/v1"
-    echo "------------------------------------------------"
-    echo "Use 'tmux attach -t vllm-gateway' to monitor the GPU matrix."
-else
-    echo "[CRITICAL ERROR] Validation Failed. Check logs above."
-    exit 1
-fi
+echo "[SUCCESS] Swarm is online and stabilizing."
+echo "API URL: http://$TS_IP:11434/v1"

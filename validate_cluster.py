@@ -55,6 +55,22 @@ class Validator:
             print(f"FAILED ({resp.status_code})")
             sys.exit(1)
 
+import argparse
+
+class ValidationConfig(BaseModel):
+    server_url: str = "http://localhost:11434/v1"
+    test_model: str = "gemma-4"
+    min_vram_mb: int = 10000
+
 if __name__ == "__main__":
-    v = Validator(ValidationConfig())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=11434)
+    parser.add_argument("--model", type=str, default="gemma-4")
+    args = parser.parse_args()
+
+    config = ValidationConfig(
+        server_url=f"http://localhost:{args.port}/v1",
+        test_model=args.model
+    )
+    v = Validator(config)
     v.run_all()
