@@ -1,0 +1,37 @@
+[Unit]
+Description=MTS Inference Swarm - llama.cpp + Gemma 4 + Rathole Tunnel
+After=network.target nix-daemon.service
+Wants=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/private-local-inference/04-11
+
+# Environment
+Environment="PATH=/home/ubuntu/.local/bin:/usr/local/cuda/bin:/nix/var/nix/profiles/per-user/root/profile/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="LD_LIBRARY_PATH=/usr/local/cuda/lib64:/run/opengl-driver/lib"
+Environment="NIXPKGS_ALLOW_UNFREE=1"
+Environment="MODEL_DIR=/mnt/data/models"
+Environment="MODEL_FILE=/mnt/data/models/gemma-4-31B-it-Q4_K_M.gguf"
+Environment="MTS_TOKEN=mts_secret_token"
+
+# The main service script
+ExecStart=/home/ubuntu/private-local-inference/04-11/mts-swarm-daemon.sh
+
+# Restart policy
+Restart=always
+RestartSec=10
+
+# Graceful shutdown
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# Logging
+StandardOutput=append:/var/log/mts-swarm.log
+StandardError=append:/var/log/mts-swarm.log
+SyslogIdentifier=mts-swarm
+
+[Install]
+WantedBy=multi-user.target

@@ -92,10 +92,13 @@
         version = "1.0.0-agent-skills";
         
         # Model Configuration for Gemma 4 31B
+        # KV CACHE QUANTIZATION IS CRITICAL: With Q4_0 KV cache, 256K context uses ~31GB total
+        # Without KV quantization: 256K requires 218GB VRAM (impossible)
+        # With --cache-type-k q4_0 --cache-type-v q4_0: 256K fits in ~31GB (plenty of headroom)
         modelConfig = {
           name = "gemma-4-31B-it";
           quant = "Q4_K_M";
-          ctx = 262144;
+          ctx = 262144;  # Full 256K context with KV cache quantization
           port = 11434;
           tunnelPort = 11435;
         };
@@ -365,7 +368,7 @@ EOF
 export LD_LIBRARY_PATH="/run/opengl-driver/lib:$CUDA_LIB:$CUBLAS_LIB''${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 # BUG #1 FIX: All arguments embedded in wrapper, not appended
 # Use absolute path to binary (nix-shell may run from different directory)
-exec ''${PROJECT_DIR}/llama.cpp/build/bin/llama-server -m '$MODEL_FILE' --port ${toString modelConfig.port} -c ${toString modelConfig.ctx} -ngl 99 --host 0.0.0.0
+exec ''${PROJECT_DIR}/llama.cpp/build/bin/llama-server -m '$MODEL_FILE' --port ${toString modelConfig.port} -c ${toString modelConfig.ctx} -ngl 99 --host 0.0.0.0 --cache-type-k q4_0 --cache-type-v q4_0
 EOF
               chmod +x /tmp/mts-swarm/run-server.sh
               # BUG #3 FIX: NIXPKGS_ALLOW_UNFREE=1 required for CUDA installation
@@ -376,7 +379,9 @@ EOF
                 --port ${toString modelConfig.port} \
                 -c ${toString modelConfig.ctx} \
                 -ngl 99 \
-                --host 0.0.0.0 > /tmp/mts-swarm/inference.log 2>&1 &
+                --host 0.0.0.0 \
+                --cache-type-k q4_0 \
+                --cache-type-v q4_0 > /tmp/mts-swarm/inference.log 2>&1 &
             fi
             
             SERVER_PID=$!
