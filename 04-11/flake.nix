@@ -229,7 +229,9 @@ EOF
           # because nix-shell --run requires all arguments to be INSIDE the string,
           # not appended after. This was BUG #1 fix.
           USE_NIX_SHELL=0
-          if [ -f "./llama.cpp/build/bin/llama-server" ]; then
+          if [ "''${SKIP_INFERENCE:-0}" = "1" ]; then
+            echo "[SKIP] Using existing inference server (PID: $EXISTING_PID)"
+          elif [ -f "./llama.cpp/build/bin/llama-server" ]; then
             SERVER_BIN="./llama.cpp/build/bin/llama-server"
             USE_NIX_SHELL=1
             echo "[OK] llama-server found (with CUDA via nix-shell)"
