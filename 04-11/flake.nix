@@ -143,7 +143,8 @@
           fi
 
           # CHECK: Is inference already running?
-          EXISTING_PID=$(pgrep -f "llama-server.*port ${toString modelConfig.port}" | head -1)
+          # Note: pgrep returns exit code 1 when no match, so we use || true to prevent set -e from exiting
+          EXISTING_PID=$(pgrep -f "llama-server.*port ${toString modelConfig.port}" | head -1) || true
           if [ -n "$EXISTING_PID" ]; then
             echo ""
             echo "╔════════════════════════════════════════════════════════════════╗"
@@ -158,8 +159,14 @@
             echo ""
             
             # Auto-select option 1 after 5 seconds if no input
-            echo -n "Select option [1-2] (default: 1): "
-            read -t 5 CHOICE || CHOICE="1"
+            # Note: When run via 'nix run', stdin may not be a TTY, so we handle
+            # read failures gracefully with || true to prevent set -e from exiting
+            echo ""
+            echo "Select option [1-2] (auto-selects 1 in 5s):"
+            echo "  [1] Reconnect to existing session (default)"
+            echo "  [2] Kill existing and start fresh"
+            CHOICE="1"
+            read -t 5 CHOICE 2>/dev/null || true
             
             if [ "$CHOICE" = "2" ]; then
               echo "[ACTION] Stopping existing server..."
