@@ -110,6 +110,12 @@
           # Skill: incremental-implementation + shipping-and-launch
           # ═══════════════════════════════════════════════════════════════
           
+          # ANSI color codes for output
+          BOLD='\033[1m'
+          CYAN='\033[36m'
+          GREEN='\033[32m'
+          RESET='\033[0m'
+          
           echo ""
           echo "╔════════════════════════════════════════════════════════════════╗"
           echo "║  🔥 MTS SWARM: REMOTE INFERENCE NODE v${version}          ║"
@@ -135,8 +141,13 @@
           # Check Tailscale
           TS_SOCKET="''${TS_SOCKET:-/tmp/tailscaled.sock}"
           TS_IP="localhost"
-          if [ -S "$TS_SOCKET" ] || command -v tailscale &> /dev/null; then
+          if [ -S "$TS_SOCKET" ]; then
+            TS_IP=$(tailscale --socket="$TS_SOCKET" ip -4 2>/dev/null || echo "localhost")
+          elif command -v tailscale &> /dev/null; then
             TS_IP=$(tailscale ip -4 2>/dev/null || echo "localhost")
+          fi
+          
+          if [ "$TS_IP" != "localhost" ]; then
             echo "[INFO] Tailscale IP: $TS_IP"
           else
             echo "[WARN] Tailscale not detected. Remote access via public IP."
@@ -339,6 +350,10 @@ EOF
               # - cuda_cudart: Core CUDA runtime (libcudart.so.12)
               # - libcublas: CUDA BLAS library for GPU matrix operations
               # - /run/opengl-driver/lib: Host GPU driver libraries (libcuda.so)
+              #
+              # IMPORTANT: Use absolute paths in wrapper script because nix-shell
+              # may run from a different working directory
+              PROJECT_DIR="$PWD"
               CUDA_LIB="${pkgs.cudaPackages.cuda_cudart}/lib"
               CUBLAS_LIB="${pkgs.cudaPackages.libcublas}/lib"
               cat > /tmp/mts-swarm/run-server.sh << EOF
@@ -348,7 +363,8 @@ EOF
 # Multiple CUDA lib paths required: cudart (core), cublas (math), opengl-driver (driver)
 export LD_LIBRARY_PATH="/run/opengl-driver/lib:$CUDA_LIB:$CUBLAS_LIB''${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 # BUG #1 FIX: All arguments embedded in wrapper, not appended
-exec $SERVER_BIN -m '$MODEL_FILE' --port ${toString modelConfig.port} -c ${toString modelConfig.ctx} -ngl 99 --host 0.0.0.0
+# Use absolute path to binary (nix-shell may run from different directory)
+exec ''${PROJECT_DIR}/llama.cpp/build/bin/llama-server -m '$MODEL_FILE' --port ${toString modelConfig.port} -c ${toString modelConfig.ctx} -ngl 99 --host 0.0.0.0
 EOF
               chmod +x /tmp/mts-swarm/run-server.sh
               # BUG #3 FIX: NIXPKGS_ALLOW_UNFREE=1 required for CUDA installation
@@ -427,8 +443,26 @@ EOF
           fi
           
           echo ""
-          echo "[CLIENT CONNECTION COMMAND]"
-          echo "  nix run .#local $TS_IP ${toString modelConfig.tunnelPort}"
+          echo "╔════════════════════════════════════════════════════════════════╗"
+          echo "║  📋 COPY-PASTE THESE COMMANDS ON YOUR CLIENT MACHINE           ║"
+          echo "╠════════════════════════════════════════════════════════════════╣"
+          echo "║                                                                ║"
+          echo "║  1. SSH to your client machine (laptop/desktop):               ║"
+          echo "║     ssh <your-user>@<client-host>                              ║"
+          echo "║                                                                ║"
+          echo "║  2. Navigate to this repo:                                     ║"
+          echo "║     cd ~/private-local-inference/04-11                         ║"
+          echo "║                                                                ║"
+          echo "║  3. Connect to this inference server:                          ║"
+          echo "║     ''${BOLD}''${CYAN}nix run .#local $TS_IP ${toString modelConfig.tunnelPort}''${RESET}               ║"
+          echo "║                                                                ║"
+          echo "║  4. Test the connection (in another terminal):                 ║"
+          echo "║     curl http://localhost:11434/v1/models                      ║"
+          echo "║                                                                ║"
+          echo "╠════════════════════════════════════════════════════════════════╣"
+          echo "║  TAILSCALE IP: ''${BOLD}$TS_IP''${RESET}                                          ║"
+          echo "║  TUNNEL PORT:  ${toString modelConfig.tunnelPort}                                             ║"
+          echo "╚════════════════════════════════════════════════════════════════╝"
           echo ""
 
           # Health check loop
