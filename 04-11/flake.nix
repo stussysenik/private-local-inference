@@ -142,6 +142,36 @@
             echo "[WARN] Tailscale not detected. Remote access via public IP."
           fi
 
+          # CHECK: Is inference already running?
+          EXISTING_PID=$(pgrep -f "llama-server.*port ${toString modelConfig.port}" | head -1)
+          if [ -n "$EXISTING_PID" ]; then
+            echo ""
+            echo "╔════════════════════════════════════════════════════════════════╗"
+            echo "║  ⚠️  INFERENCE SERVER ALREADY RUNNING                          ║"
+            echo "╠════════════════════════════════════════════════════════════════╣"
+            echo "║  PID: $EXISTING_PID                                            ║"
+            echo "║  Endpoint: http://$TS_IP:${toString modelConfig.port}/v1                      ║"
+            echo "╠════════════════════════════════════════════════════════════════╣"
+            echo "║  [1] Reconnect to existing session                             ║"
+            echo "║  [2] Kill existing and start fresh                             ║"
+            echo "╚════════════════════════════════════════════════════════════════╝"
+            echo ""
+            
+            # Auto-select option 1 after 5 seconds if no input
+            echo -n "Select option [1-2] (default: 1): "
+            read -t 5 CHOICE || CHOICE="1"
+            
+            if [ "$CHOICE" = "2" ]; then
+              echo "[ACTION] Stopping existing server..."
+              kill $EXISTING_PID 2>/dev/null || true
+              sleep 2
+            else
+              echo "[ACTION] Reconnecting to existing session..."
+              # Still set up rathole tunnel if needed
+              SKIP_INFERENCE=1
+            fi
+          fi
+
           # ─── PHASE 2: BUILD (Setup Environment) ────────────────────────────
           echo ""
           echo "[2/5] 🔨 BUILD: Setting up inference environment..."
@@ -281,7 +311,11 @@ EOF
           #   This complements config.allowUnfree = true in the flake inputs.
           #
           if [ -f "$MODEL_FILE" ]; then
-            echo "[LAUNCH] Starting llama.cpp server with Gemma 4..."
+            if [ "''${SKIP_INFERENCE:-0}" = "1" ]; then
+              echo "[SKIP] Using existing inference server"
+              SERVER_PID=$EXISTING_PID
+            else
+              echo "[LAUNCH] Starting llama.cpp server with Gemma 4..."
             
             if [ "$USE_NIX_SHELL" -eq 1 ]; then
               # WRAPPER SCRIPT PATTERN: Generates /tmp/mts-swarm/run-server.sh
@@ -321,14 +355,19 @@ EOF
             
             SERVER_PID=$!
             echo "[OK] Inference server PID: $SERVER_PID"
+            fi  # Close SKIP_INFERENCE check
           else
             echo "[WARN] Model file not found. Cannot start inference."
             exit 1
           fi
 
-          # Wait for inference to warm up
-          echo "[WARMUP] Waiting for inference engine (15s)..."
-          sleep 15
+          # Wait for inference to warm up (only if we started it)
+          if [ "''${SKIP_INFERENCE:-0}" != "1" ]; then
+            echo "[WARMUP] Waiting for inference engine (15s)..."
+            sleep 15
+          else
+            echo "[SKIP] Using warmed-up inference engine"
+          fi
 
           # Start rathole tunnel
           echo "[LAUNCH] Starting rathole tunnel on port ${toString modelConfig.tunnelPort}..."
@@ -364,6 +403,23 @@ EOF
           echo "║  Logs: tail -f /tmp/mts-swarm/*.log                            ║"
           echo "║  Press Ctrl+C to shutdown gracefully                            ║"
           echo "╚════════════════════════════════════════════════════════════════╝"
+          echo ""
+
+          # VERIFY: Test Tailscale endpoint is responding
+          echo "[VERIFY] Testing inference endpoint..."
+          sleep 2
+          if curl -s --max-time 10 "http://$TS_IP:${toString modelConfig.port}/v1/models" > /dev/null 2>&1; then
+            echo "[OK] Inference API responding at http://$TS_IP:${toString modelConfig.port}/v1"
+          elif curl -s --max-time 10 "http://localhost:${toString modelConfig.port}/v1/models" > /dev/null 2>&1; then
+            echo "[OK] Inference API responding at http://localhost:${toString modelConfig.port}/v1"
+            echo "[INFO] Tailscale endpoint may need a moment to propagate..."
+          else
+            echo "[WARN] Inference API not responding yet (may still be loading model)"
+          fi
+          
+          echo ""
+          echo "[CLIENT CONNECTION COMMAND]"
+          echo "  nix run .#local $TS_IP ${toString modelConfig.tunnelPort}"
           echo ""
 
           # Health check loop
