@@ -42,4 +42,13 @@
     2. `sudo nginx -t` -> Is the proxy config valid?
     3. `curl -H "Authorization: Bearer founder-mode-unlocked" http://127.0.0.1:11435/v1/models` -> Test the proxy **locally** before telling the user it works.
 
+## 7. The "HTTPS / Tailscale Serve" Trap
+- **The Problem:** Even with Tailscale active, the server might not be reachable over the Tailnet if it's in userspace-networking mode or if the client expects HTTPS.
+- **The Failure:** `tailscale status` showed the node was online, but the Mac could not reach the Nginx proxy (Port 11435).
+- **The Solution:** 
+    - **Use Tailscale Serve:** Use `tailscale --socket=/tmp/tailscaled.sock serve 11435` to create a tunnel.
+    - **HTTPS is Mandatory:** Tailscale Serve often defaults to or requires HTTPS for the `.ts.net` address. If you don't enable HTTPS/Serve, local Mac clients (like Cursor or Zed) will fail to connect or complain about insecure origins.
+    - **The Socket:** On this specific machine, the Tailscale socket is at `/tmp/tailscaled.sock`. **ALWAYS** include `--socket=/tmp/tailscaled.sock` in every Tailscale command.
+
 **DO NOT ARCHIVE THIS FILE. It is the only thing keeping us from another 2-hour setup.**
+
