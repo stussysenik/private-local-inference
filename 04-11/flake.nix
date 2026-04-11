@@ -466,14 +466,66 @@ EOF
           echo "╚════════════════════════════════════════════════════════════════╝"
           echo ""
 
-          # Health check loop
-          while true; do
-            if ! kill -0 $SERVER_PID 2>/dev/null; then
-              echo "[WARN] Inference process died. Checking logs..."
-              tail -20 /tmp/mts-swarm/inference.log 2>/dev/null || true
+          # ═══════════════════════════════════════════════════════════════════
+          # LIVE INFERENCE MONITORING DASHBOARD
+          # ═══════════════════════════════════════════════════════════════════
+          
+          # Show inference log in real-time with filtering for key events
+          echo "[LIVE] Inference monitoring started. Showing requests, completions, and errors..."
+          echo ""
+          echo "═══════════════════════════════════════════════════════════════════"
+          echo "  REAL-TIME INFERENCE LOG (Press Ctrl+C to stop monitoring)"
+          echo "═══════════════════════════════════════════════════════════════════"
+          echo ""
+          
+          # Function to show current stats
+          show_stats() {
+            local gpu_mem=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -1)
+            local gpu_util=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -1)
+            echo "---[ $(date '+%H:%M:%S') | GPU: ''${gpu_util:-N/A}% | VRAM: ''${gpu_mem:-N/A}MiB ]---"
+          }
+          
+          # Monitor the log with filtering for important events
+          tail -n 0 -f /tmp/mts-swarm/inference.log 2>/dev/null | while read -r line; do
+            # Show completions
+            if echo "$line" | grep -q "request: POST.*chat/completions"; then
+              show_stats
+              echo "✅ INFERENCE: $(echo "$line" | grep -o 'done request: POST /v1/chat/completions.*' | head -1)"
+            # Show errors
+            elif echo "$line" | grep -qi "error\|fail\|cannot"; then
+              show_stats
+              echo "❌ ERROR: $line"
+            # Show slot activity (processing)
+            elif echo "$line" | grep -q "prompt processing\|slot update"; then
+              # Only show first of batch to reduce spam
+              if [ $(($(date +%s) % 5)) -eq 0 ]; then
+                show_stats
+                echo "🔄 PROCESSING: Active inference job..."
+              fi
             fi
-            sleep 5
+            
+            # Check if server died
+            if ! kill -0 $SERVER_PID 2>/dev/null; then
+              echo ""
+              echo "═══════════════════════════════════════════════════════════════════"
+              echo "  ⚠️  INFERENCE SERVER STOPPED"
+              echo "═══════════════════════════════════════════════════════════════════"
+              echo ""
+              echo "Last 20 log lines:"
+              tail -20 /tmp/mts-swarm/inference.log 2>/dev/null || true
+              break
+            fi
+          done &
+          
+          MONITOR_PID=$!
+          
+          # Wait for Ctrl+C
+          while kill -0 $SERVER_PID 2>/dev/null && kill -0 $MONITOR_PID 2>/dev/null; do
+            sleep 1
           done
+          
+          # Clean up monitor if still running
+          kill $MONITOR_PID 2>/dev/null || true
         '';
 
         # Local Client Script (One Command Connect)
