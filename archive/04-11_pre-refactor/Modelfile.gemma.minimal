@@ -1,0 +1,3 @@
+FROM /mnt/data/models/gemma-4-31B-it-Q8_0.gguf
+PARAMETER num_gpu 99
+PARAMETER num_ctx 2048

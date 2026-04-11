@@ -1,96 +1,53 @@
 # 🚀 The "Claude Code Killer": Private Inference Swarm
 
-This repository manages an indestructible, tiered AI inference swarm on a single NVIDIA A100 80GB. Orchestrated by **Elixir OTP**, it provides "Symphony-style" durable execution, nanosecond hypertime telemetry, and auto-correcting inference.
+This repository manages a sovereign, tiered AI inference swarm. After **72 hours of intense debugging and architectural shifts**, the system is now ready for stable operation.
 
 ---
 
-## 🏛️ Core Philosophy
-See **[VISION.md](VISION.md)** for the "MTS-First" architectural principles:
-- **The VRAM Wall is the Strategy:** 100% GPU for Speed Demons.
-- **The Consultant Pattern:** Dynamic Model Paging from NVMe.
-- **Sovereign Cloud:** Zero API cost, total privacy.
+## 🏛️ Project Goal
+To build an indestructible, high-performance private inference cluster (A100/A6000) orchestrated by Elixir, providing sub-second latency for coding and multimodal (Video-to-Code) tasks with 100% privacy and zero API costs.
 
 ---
 
----
+## 📜 The Struggle: 3 Days of "Invisible Friction"
 
-## 🔑 Tailscale API Access (The Sovereign Bridge)
-To use this cluster in **Cursor**, **Aider**, or **OpenWebUI** from any of your devices, use these exact settings. Your Tailscale IP (`100.75.84.113`) acts as the secure gateway to your private VRAM.
+### **Day 1 (04-09): Theoretical Foundations & VRAM Scaling**
+- **Breakthrough:** Using Rust-based `hf` tools to saturate 400MB/s links for model downloads.
+- **Discovery:** Confirmed PCIe bus bottlenecks for >200GB models (GLM-5.1), necessitating a "consultant pattern" (paging from NVMe).
+- **Setup:** Initialized A100 environment and defined the 4-tier model strategy.
 
-### **A. Primary Swarm (Ollama Orchestrated)**
-Use this for **High-Frequency Switching** between all models (Gemma, GLM, Kimi).
-- **OpenAI Base URL:** `http://100.75.84.113:11434/v1`
-- **API Key:** `founder-mode-unlocked` (Any string works)
-- **Models:** `gemma-4`, `glm-5.1`, `kimi-k2.5`
+### **Day 2 (04-10): Networking & IDE Integration**
+- **The Proxy Trap:** Discovered that modern IDEs (Cursor/Zed) require specific `Origin` headers and Nginx proxying for Authorization.
+- **Connectivity:** Spent $30+ in compute time just to bridge Tailscale to the local Ollama instance.
+- **Result:** Successfully bridged the "Sovereign Swarm" to external coding tools via a secure Nginx gateway.
 
-### **B. Ultra-Fast Coding Gateway (vLLM)**
-Use this for **Sub-Second Latency** on coding tasks.
-- **OpenAI Base URL:** `http://100.75.84.113:8000/v1`
-- **API Key:** `not-needed`
-- **Model:** `gemma-4`
-
----
-
-## 📑 Table of Contents
-1. [Quick Start (Ignite the Swarm)](#1-quick-start-ignite-the-swarm)
-2. [The Model Swarm (Tiers)](#2-the-model-swarm-tiers)
-3. [Founder's Mode: Elixir Master Features](#3-founders-mode-elixir-master-features)
-4. [Hypertime Archival & Telemetry](#4-hypertime-archival--telemetry)
-5. [System Safety Caps & Memory Guard](#5-system-safety-caps--memory-guard)
-
+### **Day 3 (04-11): The "Small Disk" Crisis & Nix Recovery**
+- **The Trap:** Root partition (`/`) only had 100GB, leading to total system hangs when `ollama create` copied weights.
+- **The Solution:** Implemented the **"Symlink Hash Trick"** to bypass Ollama's copy-on-create behavior by linking directly from the 1TB NVMe (`/mnt/data`).
+- **Dependency Hell:** Solved missing Elixir/Tmux dependencies using `nix-shell`.
+- **Stabilization:** Drafted the [10-Minute Recovery Protocol](04-11/RECOVERY_PLAN.md).
 
 ---
 
-## 3. The Model Swarm (Tiers)
-The swarm is configured for high-frequency swapping with a **10-minute keep-alive**.
-
-| Tier | Model | Context | Primary Use Case | Features |
-| :--- | :--- | :--- | :--- | :--- |
-| **Fast** | `gemma-4` | 256k | Daily coding, unit tests, rapid refactoring. | Native Vision, Parallel Tool Calls, Prompt Caching, Thinking Mode |
-| **Deep** | `glm-5.1` | 128k | Architectural planning, deep reasoning, logic audits. |
-| **Vision** | `kimi-k2.5` | 256k | Video-to-code, complex UI/UX analysis. |
+## 📂 Repository Organization
+- **[04-09/](04-09/):** Initial experiments, `hf` tool benchmarks, and VRAM strategy.
+- **[04-10/](04-10/):** Nginx proxy configurations and Tailscale bridging.
+- **[04-11/](04-11/):** **LATEST STABLE STATE.** Contains the working `session_guardian`, Nix-based startup scripts, and the crucial `RECOVERY_PLAN.md`.
+- **[archive/](archive/):** Previous iterations and pre-refactor snapshots.
 
 ---
 
-## 4. Video-to-Code Pipeline (Kimi K2.5)
-The cluster features a dedicated **Video-to-Code** workflow orchestrated by Elixir and Python. It automatically handles link downloading, frame sampling, and multimodal inference.
+## 🚀 Ready for Tomorrow (April 12)
+To resume the project, follow the **Protocol** in `04-11/RECOVERY_PLAN.md`:
 
-### **Usage (Programmatic)**
-To test a video link (YouTube or direct `.mp4`):
-```bash
-cd session_guardian
-mix swarm.video_test "https://your-video-link.com"
-```
-
-### **Kimi K2.5 Constraints**
-- **Hardware:** Requires 240GB+ unified memory (managed via A100 VRAM + CPU offloading).
-- **Video Optimization:** 60–90 seconds of navigation is the "sweet spot" for accuracy.
-- **Resolution:** Supports up to 4K; internally downscaled to 512px frames for context efficiency.
-- **Context:** 256K tokens (massive context for long frame sequences).
+1.  **Mount Disk:** Ensure `/mnt/data` is active.
+2.  **Symlink Check:** Verify Gemma 4 is linked in `/mnt/data/ollama/blobs`.
+3.  **Ignition:**
+    ```bash
+    cd 04-11
+    nix-shell -p elixir tmux --run "bash startup.sh"
+    ```
+4.  **Priority:** Finalize the `session_guardian` Elixir orchestrator for durable agentic loops.
 
 ---
-
-## 5. Founder's Mode: Elixir Master Features
-The Elixir node (`SessionGuardian`) acts as the "Symphony" orchestrator:
-- **Durable Agents:** Every agent is a GenServer snapshotting its state to disk. If the machine crashes, the agent resumes exactly where it left off.
-- **Self-Correction Loop:** The system auto-detects Python/Elixir/Shell syntax errors and re-prompts the model for an instant fix.
-- **Tool-Call Detection:** All "intent to act" (e.g., `call:get_weather()`) is identified and logged to the WAL for agentic traceability.
-
----
-
-## 5. Hypertime Archival & Telemetry
-Every conversation is recorded with nanosecond precision in a date-organized archive.
-
-**Browsing History:**
-- `mix swarm.archive list` — See available days.
-- `mix swarm.archive day YYYY-MM-DD` — List sessions for a specific day.
-- `mix swarm.archive show YYYY-MM-DD <id>` — Full hypertime conversation trace.
-
-**Deep Analytics:**
-- Use `python3 telemetry.py` or `julia deep_analytics.jl` to view "Core Value Density" and "Tokenomics Alpha" (Savings vs. OpenAI).
-
----
-
-## 6. System Safety Caps & Memory Guard
-- **Concurrency Cap:** The system enforces a **max of 8 parallel agents** to prevent VRAM leakage.
-- **Backpressure:** If 28 agents are requested, Elixir queues them in safe batches of 8, protecting the A100's 80GB VRAM from exhaustion.
+*Created on 2026-04-11 - End of the 3-day struggle.*

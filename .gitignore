@@ -31,3 +31,4 @@ __pycache__/
 *.pid
 tailscaled.log
 vllm-gateway.log
+*.run

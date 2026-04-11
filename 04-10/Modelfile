@@ -1,0 +1,1 @@
+FROM /home/ubuntu/models/gemma-4-31B-it-GGUF/gemma-4-31B-it-UD-Q2_K_XL.gguf
