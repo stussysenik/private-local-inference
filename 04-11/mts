@@ -1,229 +1,493 @@
 #!/bin/bash
-# MTS Swarm Management Script
-# Auto-detects systemd vs tmux for persistence
+# MTS Swarm - Unified Inference Manager
+# Handles both remote (server) and local (client) modes
+set -euo pipefail
 
-set -e
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SERVICE_NAME="mts-swarm"
+# Version
+MTS_VERSION="2.0.0"
 
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
-RESET='\033[0m'
+CYAN='\033[0;36m'
+NC='\033[0m' # No Color
 
-log_info() { echo -e "${BLUE}[INFO]${RESET} $1"; }
-log_ok() { echo -e "${GREEN}[OK]${RESET} $1"; }
-log_warn() { echo -e "${YELLOW}[WARN]${RESET} $1"; }
-log_error() { echo -e "${RED}[ERROR]${RESET} $1"; }
+# Logging
+log_info() { echo -e "${BLUE}[INFO]${NC} $1"; }
+log_ok() { echo -e "${GREEN}[OK]${NC} $1"; }
+log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
+log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
+log_step() { echo -e "${CYAN}▶${NC} $1"; }
 
-# Detect if systemd is available
-has_systemd() {
-    if [ -d /run/systemd/system ] && command -v systemctl &> /dev/null; then
-        return 0
-    fi
-    return 1
+# Find available port
+find_free_port() {
+    local port=$1
+    while ss -tln 2>/dev/null | grep -q ":${port} " || \
+          lsof -Pi :"${port}" -sTCP:LISTEN 2>/dev/null | grep -q LISTEN; do
+        ((port++))
+        if [ $port -gt $((port + 200)) ]; then
+            log_error "Could not find free port"
+            exit 1
+        fi
+    done
+    echo $port
 }
 
-# Get the appropriate manager
-get_manager() {
-    if has_systemd; then
-        echo "systemd"
+# Check if port is in use
+port_in_use() {
+    local port=$1
+    if command -v lsof &>/dev/null; then
+        lsof -Pi :"$port" -sTCP:LISTEN &>/dev/null
+    elif command -v ss &>/dev/null; then
+        ss -tln 2>/dev/null | grep -q ":${port} "
     else
-        echo "tmux"
+        netstat -tln 2>/dev/null | grep -q ":${port} "
     fi
 }
 
-MANAGER=$(get_manager)
+# Kill process on port
+kill_port() {
+    local port=$1
+    if command -v lsof &>/dev/null; then
+        local pid=$(lsof -ti :"$port" 2>/dev/null)
+        if [ -n "$pid" ]; then
+            log_warn "Killing process $pid using port $port"
+            kill -TERM $pid 2>/dev/null || kill -KILL $pid 2>/dev/null || true
+            sleep 1
+        fi
+    fi
+}
 
-show_help() {
-    cat << EOF
-╔════════════════════════════════════════════════════════════════╗
-║  🔥 MTS SWARM MANAGEMENT (using $MANAGER)                              ║
-╠════════════════════════════════════════════════════════════════╣
-║  Usage: ./mts [command]                                        ║
-║                                                                ║
-║  Commands:                                                     ║
-║    start      Start the MTS Swarm service                      ║
-║    stop       Stop the MTS Swarm service                       ║
-║    restart    Restart the MTS Swarm service                    ║
-║    status     Check if service is running                      ║
-║    logs       View service logs                                ║
-║    install    Install systemd service (requires sudo)          ║
-║    foreground Run in foreground (for testing)                  ║
-║                                                                ║
-║  Examples:                                                     ║
-║    ./mts start                                                 ║
-║    ./mts logs                                                  ║
-║    sudo ./mts install                                          ║
-║                                                                ║
-║  Backend: $MANAGER $(has_systemd && echo "✓" || echo "(systemd not available)")"   ║
-╚════════════════════════════════════════════════════════════════╝
+# ==================== REMOTE MODE ====================
+
+remote_mode() {
+    log_step "MTS Swarm Remote Mode (v${MTS_VERSION})"
+    
+    # Configuration
+    local MODEL_FILE="${MODEL_FILE:-/mnt/data/models/gemma-4-31B-it-Q4_K_M.gguf}"
+    local INFERENCE_PORT="${INFERENCE_PORT:-11434}"
+    local TUNNEL_PORT="${TUNNEL_PORT:-11435}"
+    local CTX_SIZE="${CTX_SIZE:-262144}"
+    local PROJECT_DIR="/home/ubuntu/private-local-inference/04-11"
+    local MTS_TOKEN="${MTS_TOKEN:-mts_secret_token}"
+    
+    # Source nix if available
+    if [ -e '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh' ]; then
+        source '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh' 2>/dev/null || true
+    fi
+    
+    # Verify model exists
+    if [ ! -f "$MODEL_FILE" ]; then
+        log_error "Model not found: $MODEL_FILE"
+        log_info "Download with: huggingface-cli download bartowski/google_gemma-4-31b-it-GGUF --include 'gemma-4-31b-it-Q4_K_M.gguf' --local-dir /mnt/data/models"
+        exit 1
+    fi
+    log_ok "Model found: $(basename $MODEL_FILE)"
+    
+    # Verify llama-server exists
+    local SERVER_BIN="$PROJECT_DIR/llama.cpp/build/bin/llama-server"
+    if [ ! -f "$SERVER_BIN" ]; then
+        log_error "llama-server not found at $SERVER_BIN"
+        log_info "Build it: cd llama.cpp && cmake -B build -DLLAMA_CUDA=ON && cmake --build build"
+        exit 1
+    fi
+    
+    # Create runtime directories
+    mkdir -p /tmp/mts-swarm
+    
+    # Find service port (dynamic)
+    local SERVICE_PORT=$(find_free_port 11436)
+    log_info "Using service port: $SERVICE_PORT"
+    
+    # Build rathole server config
+    cat > /tmp/mts-swarm/rathole-server.toml <<EOF
+[server]
+bind_addr = "0.0.0.0:$TUNNEL_PORT"
+[server.services.ollama]
+type = "tcp"
+token = "$MTS_TOKEN"
+bind_addr = "127.0.0.1:$SERVICE_PORT"
 EOF
-}
-
-cmd_start() {
-    if has_systemd; then
-        log_info "Starting MTS Swarm (systemd)..."
-        if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
-            log_warn "Service is already running"
-            cmd_status
-        else
-            sudo systemctl start "$SERVICE_NAME"
-            sleep 2
-            if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
-                log_ok "MTS Swarm is now running!"
-                cmd_status
-            else
-                log_error "Failed to start service"
-                cmd_logs
-                return 1
-            fi
+    
+    # Cleanup function
+    cleanup() {
+        log_warn "Shutting down MTS Swarm..."
+        [ -n "${SERVER_PID:-}" ] && kill -TERM "$SERVER_PID" 2>/dev/null || true
+        [ -n "${RATHOLE_PID:-}" ] && kill -TERM "$RATHOLE_PID" 2>/dev/null || true
+        log_ok "Cleanup complete"
+        exit 0
+    }
+    trap cleanup SIGTERM SIGINT EXIT
+    
+    # Kill any existing processes on our ports
+    port_in_use $INFERENCE_PORT && kill_port $INFERENCE_PORT
+    port_in_use $TUNNEL_PORT && kill_port $TUNNEL_PORT
+    
+    # Set CUDA paths
+    export LD_LIBRARY_PATH="/usr/local/cuda/lib64:/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    
+    # Start inference server
+    log_step "Starting inference server..."
+    $SERVER_BIN \
+        -m "$MODEL_FILE" \
+        --port "$INFERENCE_PORT" \
+        -c "$CTX_SIZE" \
+        -ngl 99 \
+        --host 0.0.0.0 \
+        --cache-type-k q4_0 \
+        --cache-type-v q4_0 \
+        > /tmp/mts-swarm/inference.log 2>&1 &
+    SERVER_PID=$!
+    log_ok "Inference server starting (PID: $SERVER_PID)"
+    
+    # Wait for inference server
+    log_step "Waiting for inference server..."
+    for i in {1..60}; do
+        if curl -s "http://localhost:$INFERENCE_PORT/v1/models" &>/dev/null; then
+            log_ok "Inference server ready"
+            break
         fi
-    else
-        log_info "Starting MTS Swarm (tmux)..."
-        "$SCRIPT_DIR/mts-tmux" start
-    fi
-}
-
-cmd_stop() {
-    if has_systemd; then
-        log_info "Stopping MTS Swarm (systemd)..."
-        if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
-            sudo systemctl stop "$SERVICE_NAME"
-            log_ok "MTS Swarm stopped"
-        else
-            log_warn "Service was not running"
+        if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+            log_error "Inference server died!"
+            tail -20 /tmp/mts-swarm/inference.log
+            exit 1
         fi
+        sleep 1
+    done
+    
+    # Show loaded model
+    local MODEL_NAME=$(curl -s "http://localhost:$INFERENCE_PORT/v1/models" | jq -r '.data[0].id' 2>/dev/null || echo "unknown")
+    log_ok "Model loaded: $MODEL_NAME"
+    
+    # Start rathole
+    log_step "Starting tunnel server..."
+    if command -v rathole &>/dev/null; then
+        rathole /tmp/mts-swarm/rathole-server.toml > /tmp/mts-swarm/rathole.log 2>&1 &
+        RATHOLE_PID=$!
     else
-        log_info "Stopping MTS Swarm (tmux)..."
-        "$SCRIPT_DIR/mts-tmux" stop
+        nix-shell -p rathole --run "rathole /tmp/mts-swarm/rathole-server.toml" > /tmp/mts-swarm/rathole.log 2>&1 &
+        RATHOLE_PID=$!
     fi
-}
-
-cmd_restart() {
-    if has_systemd; then
-        log_info "Restarting MTS Swarm (systemd)..."
-        sudo systemctl restart "$SERVICE_NAME"
-        sleep 2
-        if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
-            log_ok "MTS Swarm restarted successfully!"
-            cmd_status
-        else
-            log_error "Failed to restart service"
-            return 1
+    log_ok "Tunnel server starting (PID: $RATHOLE_PID)"
+    
+    # Wait for rathole
+    sleep 2
+    if ! kill -0 "$RATHOLE_PID" 2>/dev/null; then
+        log_error "Tunnel server failed to start!"
+        cat /tmp/mts-swarm/rathole.log
+        exit 1
+    fi
+    
+    # Configure Tailscale
+    local TS_IP="unknown"
+    if [ -S "/tmp/tailscaled.sock" ]; then
+        TS_IP=$(tailscale --socket=/tmp/tailscaled.sock ip -4 2>/dev/null || echo "unknown")
+        if [ "$TS_IP" != "unknown" ]; then
+            tailscale --socket=/tmp/tailscaled.sock serve --reset &>/dev/null || true
+            sleep 1
+            tailscale --socket=/tmp/tailscaled.sock serve --tcp "$SERVICE_PORT" "127.0.0.1:$SERVICE_PORT" &>/dev/null || true
+            log_ok "Tailscale configured: $TS_IP"
         fi
-    else
-        log_info "Restarting MTS Swarm (tmux)..."
-        "$SCRIPT_DIR/mts-tmux" restart
     fi
+    
+    # Print banner
+    echo ""
+    echo -e "${GREEN}═══════════════════════════════════════════════════════════${NC}"
+    echo -e "${GREEN}🟢 MTS SWARM IS HOT AND RUNNING${NC}"
+    echo -e "${GREEN}═══════════════════════════════════════════════════════════${NC}"
+    echo -e "  Model:        ${CYAN}$MODEL_NAME${NC}"
+    echo -e "  Inference:    ${CYAN}http://localhost:$INFERENCE_PORT/v1${NC}"
+    echo -e "  Tunnel:       ${CYAN}$TS_IP:$TUNNEL_PORT${NC}"
+    echo -e "  Service Port: ${CYAN}$SERVICE_PORT${NC}"
+    echo ""
+    echo -e "  ${YELLOW}To connect from local machine:${NC}"
+    echo -e "  ${CYAN}./mts local $TS_IP${NC}"
+    echo ""
+    echo -e "  Logs: ${CYAN}/tmp/mts-swarm/${NC}"
+    echo -e "  Press Ctrl+C to stop"
+    echo -e "${GREEN}═══════════════════════════════════════════════════════════${NC}"
+    
+    # Monitor loop
+    while true; do
+        if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+            log_error "Inference server died!"
+            exit 1
+        fi
+        if ! kill -0 "$RATHOLE_PID" 2>/dev/null; then
+            log_error "Tunnel server died!"
+            exit 1
+        fi
+        sleep 5
+    done
 }
 
-cmd_status() {
-    if has_systemd; then
-        echo ""
-        echo "═══════════════════════════════════════════════════════════"
-        
-        if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
-            echo -e "🟢 MTS SWARM STATUS: ${GREEN}RUNNING (systemd)${RESET}"
+# ==================== LOCAL MODE ====================
+
+local_mode() {
+    local REMOTE_IP="${1:-}"
+    
+    # If no IP provided, try to find it
+    if [ -z "$REMOTE_IP" ]; then
+        log_error "Usage: $0 local <remote_tailscale_ip>"
+        log_info "Example: $0 local 100.68.73.37"
+        exit 1
+    fi
+    
+    log_step "MTS Swarm Local Mode (v${MTS_VERSION})"
+    log_info "Connecting to remote: $REMOTE_IP"
+    
+    # Configuration
+    local LOCAL_PORT="${LOCAL_PORT:-11434}"
+    local REMOTE_TUNNEL_PORT="${REMOTE_TUNNEL_PORT:-11435}"
+    local MTS_TOKEN="${MTS_TOKEN:-mts_secret_token}"
+    
+    # Check if local Ollama is running and conflict exists
+    if port_in_use $LOCAL_PORT; then
+        local CONFLICT=$(lsof -Pi :"$LOCAL_PORT" -sTCP:LISTEN 2>/dev/null | grep -v COMMAND | head -1 || echo "")
+        if echo "$CONFLICT" | grep -qi ollama; then
+            log_warn "Local Ollama is using port $LOCAL_PORT"
+            log_step "Options:"
+            echo "  1) Stop local Ollama and use $LOCAL_PORT"
+            echo "  2) Use alternative port for tunnel"
+            echo "  3) Cancel"
+            read -p "Choose (1-3): " -n 1 -r
+            echo
+            case $REPLY in
+                1)
+                    log_step "Stopping local Ollama..."
+                    sudo pkill -f "ollama" 2>/dev/null || true
+                    sleep 2
+                    if port_in_use $LOCAL_PORT; then
+                        log_error "Could not free port $LOCAL_PORT"
+                        exit 1
+                    fi
+                    ;;
+                2)
+                    LOCAL_PORT=$(find_free_port $((LOCAL_PORT + 1)))
+                    log_ok "Using alternative port: $LOCAL_PORT"
+                    ;;
+                *)
+                    log_error "Aborted"
+                    exit 1
+                    ;;
+            esac
+        else
+            log_warn "Port $LOCAL_PORT is in use by: $CONFLICT"
+            LOCAL_PORT=$(find_free_port $((LOCAL_PORT + 1)))
+            log_ok "Using alternative port: $LOCAL_PORT"
+        fi
+    fi
+    
+    # Create rathole client config
+    mkdir -p /tmp/mts-swarm-local
+    cat > /tmp/mts-swarm-local/rathole-client.toml <<EOF
+[client]
+remote_addr = "$REMOTE_IP:$REMOTE_TUNNEL_PORT"
+dial_timeout = 10
+heartbeat_timeout = 40
+
+[client.services.ollama]
+type = "tcp"
+token = "$MTS_TOKEN"
+local_addr = "127.0.0.1:$LOCAL_PORT"
+EOF
+    
+    log_info "Client config:"
+    cat /tmp/mts-swarm-local/rathole-client.toml
+    
+    # Cleanup
+    cleanup_local() {
+        log_warn "Disconnecting tunnel..."
+        [ -n "${RATHOLE_PID:-}" ] && kill -TERM "$RATHOLE_PID" 2>/dev/null || true
+        log_ok "Disconnected"
+        exit 0
+    }
+    trap cleanup_local SIGINT SIGTERM EXIT
+    
+    # Start rathole client
+    log_step "Starting tunnel client..."
+    if command -v rathole &>/dev/null; then
+        rathole /tmp/mts-swarm-local/rathole-client.toml > /tmp/mts-swarm-local/rathole-client.log 2>&1 &
+        RATHOLE_PID=$!
+    elif command -v nix-shell &>/dev/null; then
+        nix-shell -p rathole --run "rathole /tmp/mts-swarm-local/rathole-client.toml" > /tmp/mts-swarm-local/rathole-client.log 2>&1 &
+        RATHOLE_PID=$!
+    else
+        log_error "rathole not found. Install with: cargo install rathole"
+        exit 1
+    fi
+    
+    # Wait for connection
+    log_step "Establishing tunnel..."
+    for i in {1..15}; do
+        if port_in_use $LOCAL_PORT; then
+            log_ok "Tunnel established on port $LOCAL_PORT"
+            break
+        fi
+        if ! kill -0 "$RATHOLE_PID" 2>/dev/null; then
+            log_error "Tunnel client died!"
+            cat /tmp/mts-swarm-local/rathole-client.log
+            exit 1
+        fi
+        sleep 1
+    done
+    
+    # Test connection
+    log_step "Testing connection to remote..."
+    for i in {1..10}; do
+        local RESPONSE=$(curl -s "http://127.0.0.1:$LOCAL_PORT/v1/models" 2>/dev/null || echo "")
+        if [ -n "$RESPONSE" ]; then
+            local MODEL_COUNT=$(echo "$RESPONSE" | jq '.data | length' 2>/dev/null || echo "0")
+            log_ok "Connected! Found $MODEL_COUNT model(s)"
             
-            TS_SOCKET="/tmp/tailscaled.sock"
-            if [ -S "$TS_SOCKET" ]; then
-                TS_IP=$(tailscale --socket="$TS_SOCKET" ip -4 2>/dev/null || echo "unknown")
-                echo "   Tailscale IP: $TS_IP"
-                echo "   API Endpoint: http://$TS_IP:11435/v1"
+            if [ "$MODEL_COUNT" -gt 0 ]; then
+                echo "$RESPONSE" | jq -r '.data[].id' 2>/dev/null | while read model; do
+                    echo -e "  ${CYAN}• $model${NC}"
+                done
             fi
             
-            if command -v nvidia-smi &> /dev/null; then
-                GPU_MEM=$(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | head -1)
-                if [ -n "$GPU_MEM" ]; then
-                    echo "   GPU Memory: $GPU_MEM"
-                fi
-            fi
+            echo ""
+            echo -e "${GREEN}═══════════════════════════════════════════════════════════${NC}"
+            echo -e "${GREEN}🟢 MTS SWARM CONNECTED${NC}"
+            echo -e "${GREEN}═══════════════════════════════════════════════════════════${NC}"
+            echo -e "  Local endpoint:  ${CYAN}http://127.0.0.1:$LOCAL_PORT/v1${NC}"
+            echo -e "  Remote endpoint: ${CYAN}$REMOTE_IP:$REMOTE_TUNNEL_PORT${NC}"
+            echo ""
+            echo -e "  ${YELLOW}Configure your apps to use:${NC}"
+            echo -e "  ${CYAN}http://localhost:$LOCAL_PORT${NC}"
+            echo ""
+            echo -e "  Test: ${CYAN}curl http://localhost:$LOCAL_PORT/v1/models${NC}"
+            echo -e "  Logs: ${CYAN}/tmp/mts-swarm-local/${NC}"
+            echo -e "  Press Ctrl+C to disconnect"
+            echo -e "${GREEN}═══════════════════════════════════════════════════════════${NC}"
             
-            if curl -s "http://localhost:11434/v1/models" > /dev/null 2>&1; then
-                echo -e "   API Health: ${GREEN}RESPONDING${RESET}"
-            else
-                echo -e "   API Health: ${YELLOW}NOT RESPONDING YET${RESET}"
-            fi
-        else
-            echo -e "🔴 MTS SWARM STATUS: ${RED}STOPPED${RESET}"
+            # Keep running
+            while kill -0 "$RATHOLE_PID" 2>/dev/null; do
+                sleep 1
+            done
+            log_error "Tunnel disconnected unexpectedly"
+            cat /tmp/mts-swarm-local/rathole-client.log
+            exit 1
         fi
-        
-        echo "═══════════════════════════════════════════════════════════"
-        echo ""
-        echo "Useful commands:"
-        echo "  ./mts logs     - View full logs"
-        echo "  ./mts start    - Start the service"
-        echo "  ./mts restart  - Restart the service"
+        sleep 1
+    done
+    
+    log_error "Could not connect to remote"
+    log_info "Checking logs:"
+    cat /tmp/mts-swarm-local/rathole-client.log
+    exit 1
+}
+
+# ==================== STATUS ====================
+
+status_mode() {
+    echo ""
+    echo -e "${CYAN}MTS Swarm Status${NC}"
+    echo "═══════════════════════════════════════════════════════════"
+    
+    # Check remote processes
+    echo -e "${BLUE}Remote Server (this machine):${NC}"
+    if pgrep -f "llama-server" > /dev/null; then
+        echo -e "  ${GREEN}●${NC} Inference server: Running"
+        local MODEL=$(curl -s http://localhost:11434/v1/models 2>/dev/null | jq -r '.data[0].id' 2>/dev/null || echo "unknown")
+        echo -e "    Model: $MODEL"
     else
-        "$SCRIPT_DIR/mts-tmux" status
+        echo -e "  ${RED}●${NC} Inference server: Not running"
     fi
-}
-
-cmd_logs() {
-    if has_systemd; then
-        echo "Press Ctrl+C to exit logs"
-        echo "────────────────────────────────────────────────────────────"
-        sudo journalctl -u "$SERVICE_NAME" -f -n 50
+    
+    if pgrep -f "rathole.*server" > /dev/null; then
+        echo -e "  ${GREEN}●${NC} Tunnel server: Running"
+        local TS_IP=$(tailscale ip -4 2>/dev/null || echo "not connected")
+        echo -e "    Tailscale IP: $TS_IP"
     else
-        "$SCRIPT_DIR/mts-tmux" logs
+        echo -e "  ${RED}●${NC} Tunnel server: Not running"
     fi
-}
-
-cmd_install() {
-    if has_systemd; then
-        log_info "Installing MTS Swarm systemd service..."
-        "$SCRIPT_DIR/install-service.sh"
-    else
-        log_warn "systemd not available in this environment"
-        log_info "Using tmux-based persistence instead (no install needed)"
-        echo ""
-        echo "Quick start:"
-        echo "  ./mts start    - Start in tmux session"
-        echo "  ./mts status   - Check status"
-        echo "  ./mts logs     - View logs"
+    
+    # Ports
+    echo ""
+    echo -e "${BLUE}Active Ports:${NC}"
+    ss -tln 2>/dev/null | grep -E ":1143[4-9]" | while read line; do
+        echo "  $line"
+    done || echo "  (no ports found)"
+    
+    # Logs
+    echo ""
+    echo -e "${BLUE}Recent Logs:${NC}"
+    if [ -f /tmp/mts-swarm/inference.log ]; then
+        echo "  Inference (last 3 lines):"
+        tail -3 /tmp/mts-swarm/inference.log | sed 's/^/    /'
     fi
+    if [ -f /tmp/mts-swarm/rathole.log ]; then
+        echo "  Tunnel (last 3 lines):"
+        tail -3 /tmp/mts-swarm/rathole.log | sed 's/^/    /'
+    fi
+    
+    echo ""
+    echo "═══════════════════════════════════════════════════════════"
 }
 
-cmd_foreground() {
-    log_info "Running MTS Swarm in foreground (Ctrl+C to stop)..."
-    "$SCRIPT_DIR/mts-swarm-daemon.sh"
-}
+# ==================== MAIN ====================
 
-# Main
-COMMAND="${1:-status}"
-
-case "$COMMAND" in
-    start)
-        cmd_start
+case "${1:-}" in
+    remote|server|start)
+        remote_mode
         ;;
-    stop)
-        cmd_stop
-        ;;
-    restart)
-        cmd_restart
+    local|client|connect)
+        shift
+        local_mode "$@"
         ;;
     status)
-        cmd_status
+        status_mode
         ;;
-    logs)
-        cmd_logs
-        ;;
-    install)
-        cmd_install
-        ;;
-    foreground)
-        cmd_foreground
+    stop)
+        log_step "Stopping MTS Swarm..."
+        pkill -f "llama-server" 2>/dev/null || true
+        pkill -f "rathole.*server" 2>/dev/null || true
+        log_ok "Stopped"
         ;;
     help|--help|-h)
-        show_help
+        echo "MTS Swarm v${MTS_VERSION} - Unified Inference Manager"
+        echo ""
+        echo "Usage:"
+        echo "  $0 remote          Start remote inference server"
+        echo "  $0 local <ip>      Connect from local machine to remote"
+        echo "  $0 status          Show current status"
+        echo "  $0 stop            Stop all MTS processes"
+        echo ""
+        echo "Environment variables:"
+        echo "  MODEL_FILE         Path to GGUF model (remote)"
+        echo "  LOCAL_PORT         Local port for tunnel (default: 11434)"
+        echo "  MTS_TOKEN          Auth token for tunnel"
+        echo ""
+        echo "Examples:"
+        echo "  # On remote GPU server:"
+        echo "  $0 remote"
+        echo ""
+        echo "  # On local laptop:"
+        echo "  $0 local 100.68.73.37"
         ;;
     *)
-        log_error "Unknown command: $COMMAND"
-        show_help
-        exit 1
+        # Auto-detect mode
+        if [ -f /mnt/data/models/*.gguf ] 2>/dev/null || [ -d /usr/local/cuda ] 2>/dev/null; then
+            log_info "GPU/CUDA detected - starting in REMOTE mode"
+            log_info "(Use '$0 local <ip>' on your laptop to connect)"
+            echo ""
+            remote_mode
+        else
+            echo "MTS Swarm v${MTS_VERSION}"
+            echo ""
+            echo "Usage: $0 <command>"
+            echo ""
+            echo "Commands:"
+            echo "  remote     Start inference server (run on GPU machine)"
+            echo "  local <ip> Connect to remote (run on your laptop)"
+            echo "  status     Show current status"
+            echo "  stop       Stop all processes"
+            echo "  help       Show full help"
+            echo ""
+            echo "Run '$0 help' for more information"
+        fi
         ;;
 esac

@@ -21,6 +21,24 @@ CTX_SIZE="${CTX_SIZE:-262144}"
 TS_SOCKET="${TS_SOCKET:-/tmp/tailscaled.sock}"
 PROJECT_DIR="/home/ubuntu/private-local-inference/04-11"
 
+# Dynamic port finder - finds next available port starting from base
+find_available_port() {
+    local base_port=$1
+    local port=$base_port
+    while ss -tln | grep -q ":${port} "; do
+        ((port++))
+        # Safety limit - don't scan forever
+        if [ $port -gt $((base_port + 100)) ]; then
+            log "❌ ERROR: Could not find available port in range $base_port-$port"
+            exit 1
+        fi
+    done
+    echo $port
+}
+
+# Find available service port (dynamic allocation)
+SERVICE_PORT="${SERVICE_PORT:-$(find_available_port 11436)}"
+
 # Logging helper
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1"
@@ -82,7 +100,7 @@ bind_addr = "0.0.0.0:$TUNNEL_PORT"
 [server.services.ollama]
 type = "tcp"
 token = "${MTS_TOKEN:-mts_secret_token}"
-bind_addr = "127.0.0.1:$PORT"
+bind_addr = "127.0.0.1:$SERVICE_PORT"
 EOF
 
 # Start inference server
@@ -137,7 +155,7 @@ if [ -S "$TS_SOCKET" ]; then
     log "🌐 Configuring Tailscale (IP: $TS_IP)..."
     tailscale --socket="$TS_SOCKET" serve --reset 2>/dev/null || true
     sleep 1
-    tailscale --socket="$TS_SOCKET" serve --tcp "$TUNNEL_PORT" "127.0.0.1:$TUNNEL_PORT" 2>/dev/null || {
+    tailscale --socket="$TS_SOCKET" serve --tcp "$SERVICE_PORT" "127.0.0.1:$SERVICE_PORT" 2>/dev/null || {
         log "⚠️  Tailscale serve failed, continuing without it"
     }
     log "✅ Tailscale configured"
@@ -150,7 +168,8 @@ log "═════════════════════════
 log "🟢 MTS SWARM IS HOT AND RUNNING"
 log "═══════════════════════════════════════════════════════════"
 log "Inference API: http://localhost:$PORT/v1"
-log "Tunnel Port:   $TUNNEL_PORT"
+log "Service Port:  $SERVICE_PORT (rathole exposed endpoint)"
+log "Tunnel Port:   $TUNNEL_PORT (rathole control channel)"
 log "Server PID:    $SERVER_PID"
 log "Rathole PID:   $RATHOLE_PID"
 log "Logs:          /tmp/mts-swarm/"
