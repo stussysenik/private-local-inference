@@ -1,0 +1,90 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# MTS Swarm Configuration
+# Copy this file to mts.conf and customize for your instance
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Model Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Model file path
+MODEL_FILE="/mnt/data/models/gemma-4-31B-it-Q4_K_M.gguf"
+
+# Context size (tokens)
+CTX_SIZE=262144
+
+# GPU layers (-1 or 99 for full offloading)
+GPU_LAYERS=99
+
+# KV cache quantization (q4_0, q8_0, or remove for fp16)
+CACHE_TYPE_K="q8_0"
+CACHE_TYPE_V="q8_0"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Server Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Inference port
+PORT=11434
+
+# Host binding (127.0.0.1 for local-only, 0.0.0.0 for all interfaces)
+HOST="127.0.0.1"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Performance Optimizations
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Enable Flash Attention (true/false)
+FLASH_ATTN=true
+
+# Micro-batch size for prompt processing (512, 1024, 2048)
+UBATCH_SIZE=1024
+
+# Enable continuous batching (true/false)
+CONTINUOUS_BATCHING=true
+
+# Number of parallel slots
+N_PARALLEL=4
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tailscale Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Tailscale socket path (auto-detected if not set)
+# TS_SOCKET="/tmp/tailscaled.sock"
+
+# HTTPS serve port
+TS_SERVE_PORT=443
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Paths
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Model storage
+MODELS_DIR="/mnt/data/models"
+
+# Log directory
+LOG_DIR="/tmp/mts-swarm"
+
+# State directory (for dayturn backups)
+STATE_DIR="/mnt/data/dayturn-state"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Agent Search Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Brave Search API key (get from https://api.search.brave.com/app/keys)
+BRAVE_API_KEY=""
+
+# Exa API key (optional, from https://dashboard.exa.ai/)
+EXA_API_KEY=""
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Advanced (rarely change)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# llama.cpp build directory
+LLAMA_CPP_DIR="./llama.cpp"
+
+# CUDA library path
+CUDA_PATH="/usr/local/cuda"

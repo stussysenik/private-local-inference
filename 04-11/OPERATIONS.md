@@ -222,6 +222,60 @@ This interface follows UNIX principles:
 
 The `mts` command is intentionally similar to `git`, `kubectl`, and `docker` - tools senior staff use daily.
 
+## Dayturn Workflow (Full Turnaround in a Day)
+
+For rapid instance migration, use the `dayturn` command:
+
+```bash
+# First time on new instance
+dayturn init              # One-time setup
+dayturn verify            # Check everything
+
+# Daily workflow
+mts up                    # Start working
+# ... do work ...
+mts down                  # Stop services
+dayturn backup            # Save state
+
+# On next instance
+dayturn init              # Setup
+dayturn restore           # Restore configs
+mts up                    # Resume work
+```
+
+### Dayturn Commands
+
+| Command | Purpose |
+|---------|---------|
+| `dayturn init` | First-time setup on new instance |
+| `dayturn backup` | Save state before teardown |
+| `dayturn restore` | Restore from backup |
+| `dayturn verify` | Check everything is working |
+| `dayturn teardown` | Prepare for termination |
+
+### Model Management
+
+```bash
+# Download with presets
+download-model.sh gemma-4-31B-q4
+download-model.sh llama-3-70B-q4
+
+# Or from URL
+download-model.sh https://example.com/model.gguf
+
+# Via make
+make download-model MODEL=gemma-4-31B-q4
+```
+
+## Configuration
+
+Copy and customize the config file:
+
+```bash
+cp config/mts.conf.example config/mts.conf
+# Edit config/mts.conf with your settings
+```
+
 ## See Also
 
 - `AGENT_SEARCH_SETUP.md` - Detailed search configuration

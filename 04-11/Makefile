@@ -13,7 +13,7 @@
 #   make down     - Stop the swarm
 # ═══════════════════════════════════════════════════════════════════════════════
 
-.PHONY: all build install clean test up down status logs doctor help
+.PHONY: all build install clean test up down status logs doctor help dayturn
 
 # Configuration
 PREFIX ?= $(HOME)/.local
@@ -106,6 +106,38 @@ test-runtime:
 	@pgrep -x tailscaled > /dev/null && echo "OK: tailscaled running" || echo "WARN: tailscaled not running"
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# Dayturn (rapid turnaround)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+dayturn-init:
+	./dayturn.sh init
+
+dayturn-backup:
+	./dayturn.sh backup
+
+dayturn-restore:
+	./dayturn.sh restore
+
+dayturn-verify:
+	./dayturn.sh verify
+
+dayturn-teardown:
+	./dayturn.sh teardown
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Model management
+# ═══════════════════════════════════════════════════════════════════════════════
+
+download-model:
+	@echo "Usage: make download-model MODEL=gemma-4-31B-q4"
+	@if [ -z "$(MODEL)" ]; then \
+		echo "Error: MODEL not specified"; \
+		echo "Available: gemma-4-31B-q4, gemma-4-27B-q4, llama-3-70B-q4, mixtral-8x7B-q4"; \
+		exit 1; \
+	fi
+	./download-model.sh $(MODEL)
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # Help
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -129,6 +161,16 @@ help:
 	@echo "  make doctor      Run diagnostics"
 	@echo "  make tunnel      Show tunnel status"
 	@echo "  make search      Setup agent search"
+	@echo ""
+	@echo "MODEL TARGETS:"
+	@echo "  make download-model MODEL=gemma-4-31B-q4"
+	@echo ""
+	@echo "DAYTURN TARGETS (rapid turnaround):"
+	@echo "  make dayturn-init        Setup new instance"
+	@echo "  make dayturn-backup      Save state"
+	@echo "  make dayturn-restore     Restore from backup"
+	@echo "  make dayturn-verify      Check system"
+	@echo "  make dayturn-teardown    Prepare for termination"
 	@echo ""
 	@echo "TEST TARGETS:"
 	@echo "  make test        Run all tests"
