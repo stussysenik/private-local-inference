@@ -1,181 +1,185 @@
 # ═══════════════════════════════════════════════════════════════════════════════
-# MTS Swarm - Makefile
+# MTS Swarm - Multi-language Makefile
 # 
-# Human-memorable build commands for senior technical staff.
-# Follows standard Makefile conventions (all, clean, install, etc.)
+# Philosophy: Use the right tool for each job
+# - Shell (sh): Simple tasks, universal
+# - Ruby (rake): Complex automation, devops
+# - Lua (lua): Fast embedded, zero deps
+# - Nix (nix): Reproducible builds
 #
 # Usage:
-#   make          - Build llama.cpp server
-#   make install  - Install mts command to ~/bin
-#   make clean    - Remove build artifacts
-#   make test     - Run health checks
-#   make up       - Start the swarm
-#   make down     - Stop the swarm
+#   make              # Show all options
+#   make up           # Start swarm (shell)
+#   make rake setup   # Full setup (ruby)
+#   make lua status   # Fast status (lua)
+#   make nix          # Enter nix shell
 # ═══════════════════════════════════════════════════════════════════════════════
 
-.PHONY: all build install clean test up down status logs doctor help dayturn
-
-# Configuration
-PREFIX ?= $(HOME)/.local
-BINDIR := $(PREFIX)/bin
-LLAMA_DIR := llama.cpp
-BUILD_DIR := $(LLAMA_DIR)/build
-
-# Default target
-all: build
+.PHONY: all help up down status logs nix rake lua deploy benchmark h100
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Build targets
+# Quick Actions (Shell - Universal)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-build: $(BUILD_DIR)/bin/llama-server
-
-$(BUILD_DIR)/bin/llama-server: $(LLAMA_DIR)/CMakeLists.txt
-	@echo "Building llama.cpp with CUDA support..."
-	mkdir -p $(BUILD_DIR)
-	cd $(BUILD_DIR) && cmake .. \
-		-DGGML_CUDA=ON \
-		-DGGML_CUDA_FA=ON \
-		-DGGML_CUDA_GRAPHS=ON \
-		-DCMAKE_BUILD_TYPE=Release
-	cd $(BUILD_DIR) && cmake --build . --config Release -j$(shell nproc)
-	@echo "Build complete: $(BUILD_DIR)/bin/llama-server"
-
-clean:
-	@echo "Cleaning build artifacts..."
-	rm -rf $(BUILD_DIR)
-	@echo "Clean complete"
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Installation targets
-# ═══════════════════════════════════════════════════════════════════════════════
-
-install: $(BINDIR)/mts
-
-$(BINDIR)/mts: bin/mts
-	@echo "Installing mts to $(BINDIR)..."
-	mkdir -p $(BINDIR)
-	cp bin/mts $(BINDIR)/
-	chmod +x $(BINDIR)/mts
-	@echo "Installed. Add to PATH: export PATH=$(BINDIR):\$$PATH"
-
-uninstall:
-	@echo "Removing mts from $(BINDIR)..."
-	rm -f $(BINDIR)/mts
-	@echo "Uninstalled"
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Runtime targets (shortcuts to mts command)
-# ═══════════════════════════════════════════════════════════════════════════════
+all: help
 
 up:
-	./bin/mts up
+	@echo "Starting MTS Swarm..."
+	@if command -v nix >/dev/null 2>&1; then \
+		nix develop --command mts up; \
+	elif [ -f mts.lua ]; then \
+		lua mts.lua up; \
+	else \
+		echo "Run: nix develop && mts"; \
+	fi
 
 down:
-	./bin/mts down
+	-pkill -f llama-server 2>/dev/null
+	@echo "Stopped"
 
 status:
-	./bin/mts status
+	@echo "═══ Status ═══"
+	@pgrep -f llama-server >/dev/null && echo "✓ llama-server" || echo "✗ llama-server"
+	@pgrep -x tailscaled >/dev/null && echo "✓ tailscale" || echo "✗ tailscale"
+	@curl -s http://127.0.0.1:11434/v1/models >/dev/null 2>&1 && echo "✓ API" || echo "✗ API"
 
 logs:
-	./bin/mts logs -f
-
-doctor:
-	./bin/mts doctor
-
-tunnel:
-	./bin/mts tunnel
-
-search:
-	./bin/mts search
+	tail -f /tmp/mts-swarm/inference.log 2>/dev/null || echo "No logs yet"
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Test and verification
+# Nix (Reproducibility)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-test: test-build test-runtime
+nix:
+	nix develop
 
-test-build:
-	@echo "Testing build..."
-	@test -f $(BUILD_DIR)/bin/llama-server || (echo "FAIL: llama-server not built"; exit 1)
-	@echo "OK: llama-server built"
+nix-run:
+	nix run .#mts
 
-test-runtime:
-	@echo "Testing runtime..."
-	@pgrep -f llama-server > /dev/null && echo "OK: llama-server running" || echo "WARN: llama-server not running"
-	@pgrep -x tailscaled > /dev/null && echo "OK: tailscaled running" || echo "WARN: tailscaled not running"
+nix-update:
+	nix flake update
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# Dayturn (rapid turnaround)
-# ═══════════════════════════════════════════════════════════════════════════════
-
-dayturn-init:
-	./dayturn.sh init
-
-dayturn-backup:
-	./dayturn.sh backup
-
-dayturn-restore:
-	./dayturn.sh restore
-
-dayturn-verify:
-	./dayturn.sh verify
-
-dayturn-teardown:
-	./dayturn.sh teardown
+nix-clean:
+	nix-collect-garbage -d
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Model management
+# Ruby (Complex Automation)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-download-model:
-	@echo "Usage: make download-model MODEL=gemma-4-31B-q4"
-	@if [ -z "$(MODEL)" ]; then \
-		echo "Error: MODEL not specified"; \
-		echo "Available: gemma-4-31B-q4, gemma-4-27B-q4, llama-3-70B-q4, mixtral-8x7B-q4"; \
+rake:
+	@if command -v rake >/dev/null 2>&1; then \
+		rake; \
+	else \
+		echo "Ruby/Rake not installed. Using shell fallback..."; \
+		make help; \
+	fi
+
+rake-setup:
+	rake setup
+
+rake-deploy:
+	rake deploy
+
+rake-benchmark:
+	rake benchmark
+
+rake-backup:
+	rake backup
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Lua (Fast Embedded)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+lua:
+	@if command -v lua >/dev/null 2>&1; then \
+		lua mts.lua; \
+	else \
+		echo "Lua not installed. Install with: apt install lua5.4"; \
+	fi
+
+lua-status:
+	lua mts.lua status
+
+lua-deploy:
+	lua mts.lua deploy $(REMOTE_HOST)
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Deployment & Operations
+# ═══════════════════════════════════════════════════════════════════════════════
+
+deploy:
+	@if [ -z "$(REMOTE_HOST)" ]; then \
+		echo "Usage: make deploy REMOTE_HOST=100.68.73.37"; \
 		exit 1; \
 	fi
-	./download-model.sh $(MODEL)
+	@echo "Deploying to $(REMOTE_HOST)..."
+	@ssh $(REMOTE_USER)@$(REMOTE_HOST) 'bash -s' < scripts/remote-setup.sh
+
+benchmark:
+	@echo "Running benchmark..."
+	@curl -s -w '\nTime: %{time_total}s\n' \
+		-X POST http://127.0.0.1:11434/v1/completions \
+		-H "Content-Type: application/json" \
+		-d '{"prompt":"def fib(n):","max_tokens":50}' \
+		2>/dev/null | tail -3
+
+backup:
+	@mkdir -p backups/$(shell date +%Y%m%d-%H%M%S)
+	@cp -r ~/.config/opencode backups/$(shell date +%Y%m%d-%H%M%S)/ 2>/dev/null || true
+	@cp -r ~/.pi backups/$(shell date +%Y%m%d-%H%M%S)/ 2>/dev/null || true
+	@echo "✓ Backup created"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# H100 & GPU Specific
+# ═══════════════════════════════════════════════════════════════════════════════
+
+h100:
+	@echo "═══ H100 Configuration ═══"
+	@echo "export MTS_CTX=524288"
+	@echo "export MTS_CACHE=fp16"
+	@echo "export MTS_UBATCH=2048"
+	@echo ""
+	@echo "Then run: mts"
+
+gpu-info:
+	@nvidia-smi --query-gpu=name,memory.total,memory.used,temperature.gpu \
+		--format=csv,noheader 2>/dev/null || echo "No nvidia-smi available"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Help
 # ═══════════════════════════════════════════════════════════════════════════════
 
 help:
-	@echo "MTS Swarm - Makefile targets"
 	@echo ""
-	@echo "BUILD TARGETS:"
-	@echo "  make build       Build llama.cpp server"
-	@echo "  make clean       Remove build artifacts"
-	@echo "  make all         Same as 'make build'"
+	@echo "╔══════════════════════════════════════════════════════════════╗"
+	@echo "║              MTS Swarm - Multi-Language Makefile             ║"
+	@echo "╚══════════════════════════════════════════════════════════════╝"
 	@echo ""
-	@echo "INSTALL TARGETS:"
-	@echo "  make install     Install mts command to ~/bin"
-	@echo "  make uninstall   Remove mts command"
+	@echo "QUICK (Shell):"
+	@echo "  make up          Start swarm"
+	@echo "  make down        Stop swarm"
+	@echo "  make status      Check health"
+	@echo "  make logs        Stream logs"
 	@echo ""
-	@echo "RUNTIME TARGETS:"
-	@echo "  make up          Start the swarm"
-	@echo "  make down        Stop the swarm"
-	@echo "  make status      Check cluster health"
-	@echo "  make logs        Stream inference logs"
-	@echo "  make doctor      Run diagnostics"
-	@echo "  make tunnel      Show tunnel status"
-	@echo "  make search      Setup agent search"
+	@echo "NIX (Reproducibility):"
+	@echo "  make nix         Enter nix shell"
+	@echo "  make nix-run     Run via nix"
+	@echo "  make nix-update  Update flake"
 	@echo ""
-	@echo "MODEL TARGETS:"
-	@echo "  make download-model MODEL=gemma-4-31B-q4"
+	@echo "RUBY (DevOps):"
+	@echo "  make rake        Show rake tasks"
+	@echo "  make rake-setup  Full setup"
+	@echo "  make rake-deploy Deploy to remote"
 	@echo ""
-	@echo "DAYTURN TARGETS (rapid turnaround):"
-	@echo "  make dayturn-init        Setup new instance"
-	@echo "  make dayturn-backup      Save state"
-	@echo "  make dayturn-restore     Restore from backup"
-	@echo "  make dayturn-verify      Check system"
-	@echo "  make dayturn-teardown    Prepare for termination"
+	@echo "LUA (Fast):"
+	@echo "  make lua         Lua help"
+	@echo "  make lua-status  Quick status"
+	@echo "  make lua-deploy  Deploy (fast)"
 	@echo ""
-	@echo "TEST TARGETS:"
-	@echo "  make test        Run all tests"
-	@echo "  make test-build  Verify build artifacts"
-	@echo "  make test-runtime Check running processes"
+	@echo "OPERATIONS:"
+	@echo "  make deploy REMOTE_HOST=xxx  Deploy"
+	@echo "  make benchmark               Speed test"
+	@echo "  make backup                  Save state"
+	@echo "  make h100                    H100 config"
 	@echo ""
-	@echo "VARIABLES:"
-	@echo "  PREFIX=path      Installation prefix (default: ~/.local)"
+	@echo "Pick your language: Shell (universal), Ruby (devops), Lua (fast), Nix (pure)"
