@@ -105,15 +105,20 @@ log_info "  Port: $PORT"
 log_info "  Context: $CTX_SIZE"
 log_info "  GPU Layers: 99 (full offloading)"
 
-# Run llama-server
+# Run llama-server with optimizations
+# Optimizations: --flash-attn on (Flash Attention), -ub 1024 (micro-batch), -cb (continuous batching)
+# KV cache: q8_0 for better quality and speed (uses ~4GB more VRAM)
 $SERVER_BIN \
     -m "$MODEL_FILE" \
     --port "$PORT" \
     -c "$CTX_SIZE" \
     -ngl 99 \
     --host 127.0.0.1 \
-    --cache-type-k q4_0 \
-    --cache-type-v q4_0 \
+    --cache-type-k q8_0 \
+    --cache-type-v q8_0 \
+    --flash-attn on \
+    -ub 1024 \
+    -cb \
     > /tmp/mts-swarm/inference.log 2>&1 &
 
 SERVER_PID=$!

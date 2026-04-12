@@ -5,11 +5,10 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Source core library for Tailscale functions
+# Source core library for Tailscale functions (auto-detects socket)
 source "$SCRIPT_DIR/lib/mts-core.sh"
 
 # Configuration
-TS_SOCKET="${TS_SOCKET:-/tmp/tailscaled.sock}"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 TS_SERVE_PORT="${TS_SERVE_PORT:-443}"
 

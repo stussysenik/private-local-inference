@@ -30,7 +30,25 @@ MODEL_PATH="$MODEL_DIR/$MODEL_NAME"
 INFERENCE_PORT="${INFERENCE_PORT:-11434}"
 TUNNEL_PORT="${TUNNEL_PORT:-11435}"
 CTX_SIZE="${CTX_SIZE:-262144}"
-TS_SOCKET="${TS_SOCKET:-/tmp/tailscaled.sock}"
+
+# Auto-detect Tailscale socket path
+_detect_ts_socket() {
+    if [ -n "${TS_SOCKET:-}" ] && [ -S "$TS_SOCKET" ]; then
+        echo "$TS_SOCKET"
+        return
+    fi
+    local standard_socket="/var/run/tailscale/tailscaled.sock"
+    local custom_socket="/tmp/tailscaled.sock"
+    if [ -S "$standard_socket" ]; then
+        echo "$standard_socket"
+    elif [ -S "$custom_socket" ]; then
+        echo "$custom_socket"
+    else
+        echo "$standard_socket"  # Default even if not found
+    fi
+}
+TS_SOCKET="${TS_SOCKET:-$(_detect_ts_socket)}"
+
 MTS_TOKEN="${MTS_TOKEN:-mts_secret_token_$(date +%s)}"
 
 # Colors for output

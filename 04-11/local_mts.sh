@@ -8,10 +8,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Source core library for Tailscale functions
 source "$SCRIPT_DIR/lib/mts-core.sh"
 
-# Configuration
+# Configuration (TS_SOCKET auto-detected by mts-core.sh)
 LOCAL_PORT="${LOCAL_PORT:-11434}"
 REMOTE_MTS_PORT="${REMOTE_MTS_PORT:-11435}"
-TS_SOCKET="${TS_SOCKET:-/tmp/tailscaled.sock}"
 
 # Auto-discover remote host if not provided
 auto_discover_remote() {
@@ -20,9 +19,13 @@ auto_discover_remote() {
     # Get list of tailnet nodes and look for likely server hostnames
     # Common patterns: gpu, a100, server, inference, remote, main
     local remote_host
+    # Get this machine's own IP to exclude from results
+    local my_ip
+    my_ip=$(tailscale --socket="$TS_SOCKET" ip -4 2>/dev/null || echo "")
+    
     remote_host=$(tailscale --socket="$TS_SOCKET" status 2>/dev/null | \
         grep -E "(gpu|a100|server|inference|remote|main|instance)" | \
-        grep -v "^100\.68\.73\.37" | \
+        ${my_ip:+grep -v "^$my_ip"} | \
         awk '{print $1}' | head -1)
     
     if [ -n "$remote_host" ]; then

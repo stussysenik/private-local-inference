@@ -24,7 +24,16 @@ bind_addr = "127.0.0.1:11434"
 EOF
 
 # 3. Tailscale Configuration
-TS_SOCKET="/tmp/tailscaled.sock"
+# Auto-detect Tailscale socket
+if [ -S "/var/run/tailscale/tailscaled.sock" ]; then
+    TS_SOCKET="/var/run/tailscale/tailscaled.sock"
+elif [ -S "/tmp/tailscaled.sock" ]; then
+    TS_SOCKET="/tmp/tailscaled.sock"
+else
+    echo "[ERROR] Tailscale socket not found"
+    exit 1
+fi
+
 TS_IP=$(tailscale --socket=$TS_SOCKET ip -4)
 
 # 4. Launch rathole Headless

@@ -4,8 +4,36 @@
 
 set -euo pipefail
 
-# Configuration
-TS_SOCKET="${TS_SOCKET:-/tmp/tailscaled.sock}"
+# Auto-detect Tailscale socket path
+# Priority: 1) TS_SOCKET env var, 2) /var/run/tailscale/tailscaled.sock (standard), 3) /tmp/tailscaled.sock (custom)
+_detect_ts_socket() {
+    if [ -n "${TS_SOCKET:-}" ] && [ -S "$TS_SOCKET" ]; then
+        echo "$TS_SOCKET"
+        return
+    fi
+    
+    local standard_socket="/var/run/tailscale/tailscaled.sock"
+    local custom_socket="/tmp/tailscaled.sock"
+    
+    # Check which socket is actually listening by testing connection
+    if [ -S "$standard_socket" ] && timeout 1 tailscale --socket="$standard_socket" status >/dev/null 2>&1; then
+        echo "$standard_socket"
+    elif [ -S "$custom_socket" ] && timeout 1 tailscale --socket="$custom_socket" status >/dev/null 2>&1; then
+        echo "$custom_socket"
+    elif [ -S "$standard_socket" ]; then
+        # Fallback: standard socket exists but not responding
+        echo "$standard_socket"
+    elif [ -S "$custom_socket" ]; then
+        # Fallback: custom socket exists but not responding
+        echo "$custom_socket"
+    else
+        # Default to standard path (will fail gracefully later)
+        echo "$standard_socket"
+    fi
+}
+
+TS_SOCKET="${TS_SOCKET:-$(_detect_ts_socket)}"
+export TS_SOCKET
 TS_REQUIRED="${TS_REQUIRED:-true}"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 MTS_VERSION="2.0.0"
@@ -37,13 +65,22 @@ check_tailscale_installed() {
 check_tailscaled_running() {
     if ! pgrep -x "tailscaled" > /dev/null 2>&1; then
         log_error "tailscaled daemon is NOT running"
-        log_info "Start with: sudo tailscaled --tun=userspace-networking --socket=$TS_SOCKET"
+        log_info "Start with: sudo tailscaled --tun=userspace-networking --socket=/var/run/tailscale/tailscaled.sock"
+        log_info "   or:      sudo tailscaled --tun=userspace-networking --socket=/tmp/tailscaled.sock"
         return 1
     fi
+    
+    # Re-detect socket in case it changed
+    TS_SOCKET="$(_detect_ts_socket)"
+    export TS_SOCKET
     
     # Verify socket exists
     if [ ! -S "$TS_SOCKET" ]; then
         log_error "Tailscale socket not found at $TS_SOCKET"
+        log_info "Detected sockets:"
+        ls -la /var/run/tailscale/tailscaled.sock 2>/dev/null || true
+        ls -la /tmp/tailscaled.sock 2>/dev/null || true
+        log_info "Set TS_SOCKET env var to override: export TS_SOCKET=/path/to/tailscaled.sock"
         return 1
     fi
     

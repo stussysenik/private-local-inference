@@ -15,7 +15,9 @@ See **[VISION.md](VISION.md)** for the "MTS-First" architectural principles:
 ---
 
 ## 🔑 Tailscale API Access (The Sovereign Bridge)
-To use this cluster in **Cursor**, **Aider**, or **OpenWebUI** from any of your devices, use these exact settings. Your Tailscale IP (`100.68.73.37`) acts as the secure gateway to your private VRAM.
+To use this cluster in **Cursor**, **Aider**, or **OpenWebUI** from any of your devices, use these exact settings. 
+
+> **Note:** Run `tailscale ip -4` on the server to get your actual Tailscale IP, and `tailscale status --self` to see your hostname.
 
 ### **A. Secure HTTPS Access (Recommended)**
 Use Tailscale's automatic HTTPS for encrypted, secure access from any device in your tailnet.
@@ -23,23 +25,23 @@ Use Tailscale's automatic HTTPS for encrypted, secure access from any device in 
 # Enable Tailscale HTTPS serve (run once on server)
 tailscale serve https / http://127.0.0.1:11434
 
-# Access at:
-# https://instance-ub49m4fo-main.tail746f06.ts.net/
+# Get your Tailscale FQDN
+tailscale serve status  # Shows: https://<hostname>.<tailnet>.ts.net/
 ```
 
-- **OpenAI Base URL:** `https://instance-ub49m4fo-main.tail746f06.ts.net/v1`
+- **OpenAI Base URL:** `https://<your-hostname>.<tailnet>.ts.net/v1` (get from `tailscale serve status`)
 - **API Key:** `founder-mode-unlocked` (Any string works)
 - **Security:** Automatic TLS certificates via Tailscale
 
 ### **B. Primary Swarm (Ollama Orchestrated)**
 Use this for **High-Frequency Switching** between all models (Gemma, GLM, Kimi).
-- **OpenAI Base URL:** `http://100.68.73.37:11434/v1`
+- **OpenAI Base URL:** `http://<your-tailscale-ip>:11434/v1` (get from `tailscale ip -4`)
 - **API Key:** `founder-mode-unlocked` (Any string works)
 - **Models:** `gemma-4`, `glm-5.1`, `kimi-k2.5`
 
 ### **C. Ultra-Fast Coding Gateway (vLLM)**
 Use this for **Sub-Second Latency** on coding tasks.
-- **OpenAI Base URL:** `http://100.68.73.37:8000/v1`
+- **OpenAI Base URL:** `http://<your-tailscale-ip>:8000/v1` (get from `tailscale ip -4`)
 - **API Key:** `not-needed`
 - **Model:** `gemma-4`
 

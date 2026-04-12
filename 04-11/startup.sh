@@ -13,14 +13,25 @@ export OLLAMA_MODELS="/mnt/data/ollama"
 VENV_PATH="/home/ubuntu/private-local-inference/04-11/.venv"
 PYTHON_BIN="$VENV_PATH/bin/python3"
 
-# 2. Check Tailscale
-TS_SOCKET="/tmp/tailscaled.sock"
-if [ -S "$TS_SOCKET" ]; then
-    TS_IP=$(tailscale --socket=$TS_SOCKET ip -4)
-    echo "[INFO] Tailscale IP: $TS_IP"
+# 2. Check Tailscale (auto-detect socket)
+TS_SOCKET=""
+if [ -S "/var/run/tailscale/tailscaled.sock" ]; then
+    TS_SOCKET="/var/run/tailscale/tailscaled.sock"
+elif [ -S "/tmp/tailscaled.sock" ]; then
+    TS_SOCKET="/tmp/tailscaled.sock"
+fi
+
+if [ -n "$TS_SOCKET" ]; then
+    TS_IP=$(tailscale --socket=$TS_SOCKET ip -4 2>/dev/null || echo "")
+    if [ -n "$TS_IP" ]; then
+        echo "[INFO] Tailscale IP: $TS_IP"
+    else
+        TS_IP="localhost"
+        echo "[WARN] Tailscale socket found but couldn't get IP."
+    fi
 else
     TS_IP="localhost"
-    echo "[WARN] Tailscale custom socket not found."
+    echo "[WARN] Tailscale socket not found. Using localhost."
 fi
 
 # 3. Launch Ollama (The Management Engine)

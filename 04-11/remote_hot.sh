@@ -43,7 +43,16 @@ tmux new-session -d -s rathole "rathole /tmp/rathole_server.toml"
 
 # 5. Tailscale Reset
 echo "[INFO] Refreshing Tailscale Mesh..."
-TS_SOCKET="/tmp/tailscaled.sock"
+# Auto-detect Tailscale socket
+if [ -S "/var/run/tailscale/tailscaled.sock" ]; then
+    TS_SOCKET="/var/run/tailscale/tailscaled.sock"
+elif [ -S "/tmp/tailscaled.sock" ]; then
+    TS_SOCKET="/tmp/tailscaled.sock"
+else
+    echo "[ERROR] Tailscale socket not found"
+    exit 1
+fi
+
 tailscale --socket=$TS_SOCKET serve --reset > /dev/null 2>&1
 tailscale --socket=$TS_SOCKET serve --tcp 11435 127.0.0.1:11435
 TS_IP=$(tailscale --socket=$TS_SOCKET ip -4)

@@ -1,7 +1,15 @@
 #!/bin/bash
 # MTS Utility: Tailscale Connectivity Doctor (Userspace Edition)
 
-TS_SOCKET="/tmp/tailscaled.sock"
+# Auto-detect Tailscale socket
+if [ -S "/var/run/tailscale/tailscaled.sock" ]; then
+    TS_SOCKET="/var/run/tailscale/tailscaled.sock"
+elif [ -S "/tmp/tailscaled.sock" ]; then
+    TS_SOCKET="/tmp/tailscaled.sock"
+else
+    echo "[ERROR] Tailscale socket not found at /var/run/tailscale/tailscaled.sock or /tmp/tailscaled.sock"
+    exit 1
+fi
 PROXY_PORT=11435
 OLLAMA_PORT=11434
 AUTH_HEADER="Authorization: Bearer founder-mode-unlocked"
