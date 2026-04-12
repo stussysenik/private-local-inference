@@ -1,0 +1,145 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# MTS RECIPE - Ruby REPL for your entire dev world
+# One file to rule all your projects, configs, and tools
+
+require 'readline'
+
+module MTS
+  VERSION = "2.0.0"
+
+  # Your projects tree
+  PROJECTS = {
+    mts:      "/Users/s3nik/Desktop/private-local-inference",
+    pi:       "/Users/s3nik/Desktop/pi-agent-global", 
+    mymind:   "/Users/s3nik/Desktop/mymind-clone-web",
+    fulala:   "/Users/s3nik/Desktop/fulala.cz",
+    zmath:    "/Users/s3nik/Desktop/zig-elixir-math-katex",
+    portfolio: "/Users/s3nik/Desktop/portfolio-forever",
+    v0ipod:  "/Users/s3nik/Desktop/v0-ipod",
+  }.freeze
+
+  # Commands
+  COMMANDS = {
+    zr:       "Regenerate all configs (nix run .#zr)",
+    projects:  "List all projects",
+    help:      "Show this menu",
+    model:    "Show current model config",
+    m:        "Show model config (short)",
+    exit:      "Exit REPL",
+    q:        "Exit REPL (short)",
+  }.freeze
+
+  class REPL
+    def initialize
+      @history = []
+    @prompt = "mts> "
+    puts welcome
+    end
+
+    def welcome
+      <<~WELCOME
+        ╔════════════════════════════════════════════════════════════════╗
+        ║  MTS RECIPE v#{VERSION} - Ruby REPL                            ║
+        ║  ONE FILE RULES ALL                                        ║
+        ╠════════════════════════════════════════════════════════════════╣
+        ║  Type 'help' for commands, 'projects' for your tree           ║
+        ║  Type 'zr' to regenerate configs                         ║
+        ╚════════════════════════════════════════════════════════════════╝
+      WELCOME
+    end
+
+    def run
+      while (input = Readline.readline(@prompt, true))
+        break if input.nil? || %w[q quit exit].include?(input.strip)
+        next if input.strip.empty?
+        
+        @history << input
+        process(input.strip)
+      end
+    end
+
+    def process(input)
+      cmd = input.split.first.downcase
+      
+      case cmd
+      when "zr", "regen", "regenerate"
+        puts "⚡ Running zr (regenerate configs)..."
+        system("cd /Users/s3nik/Desktop/private-local-inference/04-11 && nix run .#zr 2>&1")
+      
+      when "projects", "list", "tree"
+        puts_projects
+      
+      when "help", "h", "?"
+        puts_help
+      
+      when "model", "m"
+        puts "📦 Current model:"
+        system("cat /Users/s3nik/Desktop/private-local-inference/models.conf")
+      
+      when "z"
+        # Navigate: z mts / z pi
+        target = input.split[1]&.to_sym
+        if PROJECTS[target]
+          puts "→ cd #{PROJECTS[target]}"
+          Dir.chdir(PROJECTS[target])
+        else
+          puts "Usage: z <project>"
+          puts "Valid: #{PROJECTS.keys.join(', ')}"
+        end
+      
+      when "gemma", "modal"
+        puts "📦 Switching to #{cmd}..."
+        system("sed -i '' 's/^MODEL=.*/MODEL=#{cmd}/' /Users/s3nik/Desktop/private-local-inference/models.conf")
+        puts "Done! Run 'zr' to apply."
+      
+      when "cd"
+        path = input.split[1]
+        if path && Dir.exist?(path)
+          puts "→ cd #{path}"
+          Dir.chdir(path)
+        else
+          puts "Directory not found: #{path}"
+        end
+      
+      else
+        # Check if it's a project name
+        if PROJECTS.key?(cmd.to_sym)
+          puts "→ #{PROJECTS[cmd.to_sym]}"
+          Dir.chdir(PROJECTS[cmd.to_sym])
+        else
+          puts "Unknown: #{input}"
+          puts "Type 'help' for commands"
+        end
+      end
+    end
+
+    def puts_projects
+      puts "\n╔════════════════════════════════════════════════════════════════╗"
+      puts "║  YOUR PROJECTS TREE                                     ║"
+      puts "╠════════════════════════════════════════════════════════════════╣"
+      PROJECTS.each { |name, path| puts "║  #{name.to_s.ljust(10)} -> #{path}" }
+      puts "╠════════════════════════════════════════════════════════════════╣"
+      puts "║  USAGE: z mts / z pi / z mymind / z portfolio            ║"
+      puts "╚════════════════════════════════════════════════════════════════╝"
+    end
+
+    def puts_help
+      puts "\n╔════════════════════════════════════════════════════════════════╗"
+      puts "║  COMMANDS                                              ║"
+      puts "╠════════════════════════════════════════════════════════════════╣"
+      COMMANDS.each { |cmd, desc| puts "║  #{cmd.to_s.ljust(10)} #{desc}" }
+      puts "╠════════════════════════════════════════════════════════════════╣"
+      puts "║  ShorTCUTS:                                             ║"
+      puts "║  mts/pi/mymind/fulala/zmath/portfolio -> cd to project   ║"
+      puts "║  gemma/modal -> switch model                            ║"
+      puts "╚════════════════════════════════════════════════════════════════╝"
+    end
+  end
+end
+
+# Run if executed directly
+if __FILE__ == $PROGRAM_NAME
+  MTS::REPL.new.run
+end
