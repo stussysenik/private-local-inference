@@ -1,6 +1,12 @@
 #!/bin/bash
-# MTS Swarm Daemon - Runs inference server and tunnel as a persistent service
+# MTS Swarm Daemon v2.0 - Tailscale-First Architecture
+# Runs inference server with mandatory Tailscale HTTPS tunnel
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Source core library
+source "$SCRIPT_DIR/lib/mts-core.sh"
 
 # Source nix environment (required when running outside of interactive shell)
 if [ -e '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh' ]; then
@@ -9,188 +15,225 @@ fi
 
 # Verify nix-shell is available
 if ! command -v nix-shell &> /dev/null; then
-    # Fallback: manually add nix to PATH
     export PATH="/home/ubuntu/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
 fi
 
 # Configuration
 MODEL_FILE="${MODEL_FILE:-/mnt/data/models/gemma-4-31B-it-Q4_K_M.gguf}"
 PORT="${PORT:-11434}"
-TUNNEL_PORT="${TUNNEL_PORT:-11435}"
 CTX_SIZE="${CTX_SIZE:-262144}"
-TS_SOCKET="${TS_SOCKET:-/tmp/tailscaled.sock}"
-PROJECT_DIR="/home/ubuntu/private-local-inference/04-11"
+PROJECT_DIR="$SCRIPT_DIR"
 
-# Dynamic port finder - finds next available port starting from base
-find_available_port() {
-    local base_port=$1
-    local port=$base_port
-    while ss -tln | grep -q ":${port} "; do
-        ((port++))
-        # Safety limit - don't scan forever
-        if [ $port -gt $((base_port + 100)) ]; then
-            log "❌ ERROR: Could not find available port in range $base_port-$port"
-            exit 1
-        fi
-    done
-    echo $port
-}
+# Print startup banner
+print_banner "STARTING"
 
-# Find available service port (dynamic allocation)
-SERVICE_PORT="${SERVICE_PORT:-$(find_available_port 11436)}"
+# ═══════════════════════════════════════════════════════════════════════════════
+# PHASE 1: TAILSCALE VALIDATION (MANDATORY)
+# ═══════════════════════════════════════════════════════════════════════════════
+log_info "═══════════════════════════════════════════════════════════════"
+log_info "PHASE 1: Tailscale Validation (REQUIRED)"
+log_info "═══════════════════════════════════════════════════════════════"
 
-# Logging helper
-log() {
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1"
-}
+if ! validate_tailscale; then
+    log_error "Tailscale is mandatory for MTS operation"
+    log_error "Please ensure Tailscale is installed, running, and authenticated"
+    exit 1
+fi
 
-log "🔥 MTS SWARM DAEMON STARTING"
+TS_IP=$(get_tailscale_ip)
+TS_FQDN=$(get_tailscale_fqdn)
+TS_HOSTNAME=$(get_tailscale_hostname)
+
+log_success "Tailscale validated: $TS_HOSTNAME ($TS_IP)"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# PHASE 2: PRE-FLIGHT CHECKS
+# ═══════════════════════════════════════════════════════════════════════════════
+log_info "═══════════════════════════════════════════════════════════════"
+log_info "PHASE 2: Pre-flight Checks"
+log_info "═══════════════════════════════════════════════════════════════"
 
 # Verify model exists
 if [ ! -f "$MODEL_FILE" ]; then
-    log "❌ ERROR: Model not found at $MODEL_FILE"
+    log_error "Model not found at $MODEL_FILE"
     exit 1
 fi
+log_success "Model file verified: $(basename "$MODEL_FILE")"
 
 # Verify llama-server exists
 SERVER_BIN="$PROJECT_DIR/llama.cpp/build/bin/llama-server"
 if [ ! -f "$SERVER_BIN" ]; then
-    log "❌ ERROR: llama-server not found at $SERVER_BIN"
+    log_error "llama-server not found at $SERVER_BIN"
     exit 1
 fi
+log_success "llama-server binary verified"
 
 # Create runtime directories
 mkdir -p /tmp/mts-swarm
 
-# Cleanup function for graceful shutdown
-cleanup() {
-    log "❄️  MTS SWARM DAEMON SHUTTING DOWN"
-    
-    # Kill inference server
-    if [ -n "${SERVER_PID:-}" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
-        log "Stopping inference server (PID: $SERVER_PID)..."
-        kill -TERM "$SERVER_PID" 2>/dev/null || true
-        wait "$SERVER_PID" 2>/dev/null || true
-    fi
-    
-    # Kill rathole
-    if [ -n "${RATHOLE_PID:-}" ] && kill -0 "$RATHOLE_PID" 2>/dev/null; then
-        log "Stopping rathole tunnel (PID: $RATHOLE_PID)..."
-        kill -TERM "$RATHOLE_PID" 2>/dev/null || true
-        wait "$RATHOLE_PID" 2>/dev/null || true
-    fi
-    
-    # Reset tailscale
-    if [ -S "$TS_SOCKET" ]; then
-        log "Resetting Tailscale serve..."
-        tailscale --socket="$TS_SOCKET" serve --reset 2>/dev/null || true
-    fi
-    
-    log "✅ Cleanup complete"
-    exit 0
-}
+# ═══════════════════════════════════════════════════════════════════════════════
+# PHASE 3: CLEANUP ANY EXISTING PROCESSES
+# ═══════════════════════════════════════════════════════════════════════════════
+log_info "═══════════════════════════════════════════════════════════════"
+log_info "PHASE 3: Cleanup"
+log_info "═══════════════════════════════════════════════════════════════"
 
-trap cleanup SIGTERM SIGINT EXIT
+# Kill any existing llama-server
+if pgrep -f "llama-server" > /dev/null; then
+    log_info "Stopping existing llama-server..."
+    pkill -f "llama-server" || true
+    sleep 2
+fi
 
-# Build rathole config
-cat > /tmp/mts-swarm/rathole-server.toml <<EOF
-[server]
-bind_addr = "0.0.0.0:$TUNNEL_PORT"
+# Reset tailscale serve
+tailscale --socket="$TS_SOCKET" serve --reset > /dev/null 2>&1 || true
+log_success "Cleanup complete"
 
-[server.services.ollama]
-type = "tcp"
-token = "${MTS_TOKEN:-mts_secret_token}"
-bind_addr = "127.0.0.1:$SERVICE_PORT"
-EOF
+# ═══════════════════════════════════════════════════════════════════════════════
+# PHASE 4: START INFERENCE SERVER
+# ═══════════════════════════════════════════════════════════════════════════════
+log_info "═══════════════════════════════════════════════════════════════"
+log_info "PHASE 4: Starting Inference Server"
+log_info "═══════════════════════════════════════════════════════════════"
 
-# Start inference server
-log "🚀 Starting llama.cpp inference server..."
-
-# Set up CUDA library path - system CUDA is at /usr/local/cuda/lib64
+# Set up CUDA library path
 export LD_LIBRARY_PATH="/usr/local/cuda/lib64:/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-# Run llama-server directly with all GPU layers
+log_info "Starting llama.cpp server..."
+log_info "  Model: $(basename "$MODEL_FILE")"
+log_info "  Port: $PORT"
+log_info "  Context: $CTX_SIZE"
+log_info "  GPU Layers: 99 (full offloading)"
+
+# Run llama-server
 $SERVER_BIN \
     -m "$MODEL_FILE" \
     --port "$PORT" \
     -c "$CTX_SIZE" \
     -ngl 99 \
-    --host 0.0.0.0 \
+    --host 127.0.0.1 \
     --cache-type-k q4_0 \
     --cache-type-v q4_0 \
     > /tmp/mts-swarm/inference.log 2>&1 &
+
 SERVER_PID=$!
-log "✅ Inference server started (PID: $SERVER_PID)"
+log_success "Inference server started (PID: $SERVER_PID)"
 
 # Wait for server to be ready
-log "⏳ Waiting for inference server to warm up..."
-for i in {1..30}; do
-    if curl -s "http://localhost:$PORT/v1/models" > /dev/null 2>&1; then
-        log "✅ Inference API responding"
-        break
-    fi
-    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-        log "❌ ERROR: Inference server died during startup"
-        tail -20 /tmp/mts-swarm/inference.log
-        exit 1
-    fi
-    sleep 1
-done
-
-# Start rathole tunnel
-log "🚀 Starting rathole tunnel on port $TUNNEL_PORT..."
-if command -v rathole &> /dev/null; then
-    rathole /tmp/mts-swarm/rathole-server.toml > /tmp/mts-swarm/rathole.log 2>&1 &
-    RATHOLE_PID=$!
-else
-    # Use nix-shell with exec so the PID is correct
-    NIXPKGS_ALLOW_UNFREE=1 nix-shell -p rathole --run "exec rathole /tmp/mts-swarm/rathole-server.toml" > /tmp/mts-swarm/rathole.log 2>&1 &
-    RATHOLE_PID=$!
-fi
-log "✅ Rathole tunnel started (PID: $RATHOLE_PID)"
-
-# Configure Tailscale
-if [ -S "$TS_SOCKET" ]; then
-    TS_IP=$(tailscale --socket="$TS_SOCKET" ip -4 2>/dev/null || echo "unknown")
-    log "🌐 Configuring Tailscale (IP: $TS_IP)..."
-    tailscale --socket="$TS_SOCKET" serve --reset 2>/dev/null || true
-    sleep 1
-    tailscale --socket="$TS_SOCKET" serve --tcp "$SERVICE_PORT" "127.0.0.1:$SERVICE_PORT" 2>/dev/null || {
-        log "⚠️  Tailscale serve failed, continuing without it"
-    }
-    log "✅ Tailscale configured"
-else
-    log "⚠️  Tailscale socket not found at $TS_SOCKET"
+if ! wait_for_inference "$PORT" 60; then
+    log_error "Inference server failed to start"
+    tail -30 /tmp/mts-swarm/inference.log
+    exit 1
 fi
 
-# Print status
-log "═══════════════════════════════════════════════════════════"
-log "🟢 MTS SWARM IS HOT AND RUNNING"
-log "═══════════════════════════════════════════════════════════"
-log "Inference API: http://localhost:$PORT/v1"
-log "Service Port:  $SERVICE_PORT (rathole exposed endpoint)"
-log "Tunnel Port:   $TUNNEL_PORT (rathole control channel)"
-log "Server PID:    $SERVER_PID"
-log "Rathole PID:   $RATHOLE_PID"
-log "Logs:          /tmp/mts-swarm/"
-log "═══════════════════════════════════════════════════════════"
+# ═══════════════════════════════════════════════════════════════════════════════
+# PHASE 5: CONFIGURE TAILSCALE HTTPS SERVE
+# ═══════════════════════════════════════════════════════════════════════════════
+log_info "═══════════════════════════════════════════════════════════════"
+log_info "PHASE 5: Configuring Tailscale HTTPS"
+log_info "═══════════════════════════════════════════════════════════════"
 
-# Keep the daemon alive, monitoring child processes
+if setup_tailscale_serve "$PORT"; then
+    log_success "HTTPS tunnel active"
+else
+    log_error "Failed to configure Tailscale serve"
+    exit 1
+fi
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# PHASE 6: FINAL VERIFICATION
+# ═══════════════════════════════════════════════════════════════════════════════
+log_info "═══════════════════════════════════════════════════════════════"
+log_info "PHASE 6: Final Verification"
+log_info "═══════════════════════════════════════════════════════════════"
+
+# Quick API test
+if curl -s "http://127.0.0.1:$PORT/v1/models" > /dev/null 2>&1; then
+    MODEL_NAME=$(curl -s "http://127.0.0.1:$PORT/v1/models" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)
+    log_success "Inference API: OK ($MODEL_NAME)"
+else
+    log_error "Inference API check failed"
+    exit 1
+fi
+
+# Verify Tailscale serve
+SERVE_STATUS=$(tailscale --socket="$TS_SOCKET" serve status 2>/dev/null | grep "^https://" || echo "NOT ACTIVE")
+if echo "$SERVE_STATUS" | grep -q "^https://"; then
+    log_success "Tailscale HTTPS: OK"
+else
+    log_error "Tailscale HTTPS verification failed"
+    exit 1
+fi
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# STATUS: ONLINE
+# ═══════════════════════════════════════════════════════════════════════════════
+print_banner "ONLINE"
+
+echo ""
+echo "╔════════════════════════════════════════════════════════════════╗"
+echo "║                    🚀 MTS SWARM IS LIVE                        ║"
+echo "╠════════════════════════════════════════════════════════════════╣"
+echo "║  Model:      $(basename "$MODEL_FILE" | cut -c1-40)"
+echo "║  Context:    $CTX_SIZE tokens"
+echo "║  GPU Layers: 99 (full offloading)"
+echo "╠════════════════════════════════════════════════════════════════╣"
+echo "║  LOCAL ACCESS                                                  ║"
+echo "║  http://127.0.0.1:$PORT/v1                                     ║"
+echo "╠════════════════════════════════════════════════════════════════╣"
+echo "║  TAILSCALE ACCESS (Secure)                                     ║"
+echo "║  https://$TS_FQDN/"
+echo "║  Tailscale IP: $TS_IP"
+echo "╠════════════════════════════════════════════════════════════════╣"
+echo "║  API ENDPOINTS                                                 ║"
+echo "║  /v1/models      - List available models                       ║"
+echo "║  /v1/chat/completions - Chat inference                         ║"
+echo "║  /v1/completions - Text completion                             ║"
+echo "╠════════════════════════════════════════════════════════════════╣"
+echo "║  LOGS: /tmp/mts-swarm/inference.log                            ║"
+echo "║  PID:  $SERVER_PID                                              ║"
+echo "╚════════════════════════════════════════════════════════════════╝"
+echo ""
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# DAEMON LOOP
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# Cleanup function
+cleanup() {
+    echo ""
+    log_info "═══════════════════════════════════════════════════════════════"
+    log_info "Shutting down MTS Swarm..."
+    log_info "═══════════════════════════════════════════════════════════════"
+    
+    # Kill inference server
+    if kill -0 "$SERVER_PID" 2>/dev/null; then
+        log_info "Stopping inference server (PID: $SERVER_PID)..."
+        kill -TERM "$SERVER_PID" 2>/dev/null || true
+        wait "$SERVER_PID" 2>/dev/null || true
+    fi
+    
+    # Reset tailscale serve
+    log_info "Resetting Tailscale serve..."
+    tailscale --socket="$TS_SOCKET" serve --reset > /dev/null 2>&1 || true
+    
+    log_success "Shutdown complete"
+    exit 0
+}
+
+trap cleanup SIGTERM SIGINT EXIT
+
+# Keep daemon alive
 while true; do
     # Check if inference server is still running
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-        log "❌ ERROR: Inference server (PID: $SERVER_PID) died unexpectedly"
-        log "Last 20 log lines:"
+        log_error "ERROR: Inference server (PID: $SERVER_PID) died unexpectedly"
+        log_error "Last 20 log lines:"
         tail -20 /tmp/mts-swarm/inference.log
         exit 1
     fi
     
-    # Check if rathole is still running
-    if ! kill -0 "$RATHOLE_PID" 2>/dev/null; then
-        log "❌ ERROR: Rathole tunnel (PID: $RATHOLE_PID) died unexpectedly"
-        exit 1
-    fi
-    
-    # Optional: log heartbeat every 5 minutes
-    sleep 60
+    # Heartbeat log every 5 minutes
+    sleep 300
+    log_info "Heartbeat: Inference server healthy (PID: $SERVER_PID)"
 done

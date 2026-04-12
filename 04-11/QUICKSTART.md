@@ -6,17 +6,20 @@
 # ═══════════════════════════════════════════════════════════════
 # 1️⃣ REMOTE (GPU Server) - Run this on your A100/H100 machine
 # ═══════════════════════════════════════════════════════════════
-nix run .#remote
+./remote_mts.sh
 
-# Then get your Tailscale IP:
-tailscale ip -4
-# → 100.x.x.x (write this down!)
+# Tailscale HTTPS is automatically configured!
+# → https://<your-hostname>.ts.net (secure, encrypted)
 
 
 # ═══════════════════════════════════════════════════════════════
 # 2️⃣ LOCAL (Your Laptop) - Run this on your local machine  
 # ═══════════════════════════════════════════════════════════════
-nix run .#local -- 100.x.x.x  # Use the IP from step 1
+# Option A: Auto-discover remote host
+./local_mts.sh
+
+# Option B: Specify remote IP
+./local_mts.sh 100.x.x.x
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -32,14 +35,21 @@ curl http://localhost:11434/v1/chat/completions \
 
 ## What's Happening?
 
+### Architecture
 ```
 Your App → localhost:11434 → rathole client → Tailscale → rathole server → llama.cpp → Gemma 4 31B
+                                     ↓
+                          Automatic HTTPS (Tailscale Serve)
+                                     ↓
+                    https://instance-xxx.tailxxx.ts.net
 ```
 
-**All you need to remember:**
-- **Remote**: `nix run .#remote` (starts the inference server)
-- **Local**: `nix run .#local -- <ip>` (connects to it)
-- **API**: `http://localhost:11434/v1` (OpenAI-compatible)
+### Tailscale Integration (Mandatory)
+Tailscale is now a **required** component that provides:
+- 🔒 **Automatic HTTPS** - Valid TLS certificates
+- 🌐 **Mesh Networking** - Secure peer-to-peer connections
+- 📝 **MagicDNS** - Human-readable hostnames
+- 🛡️ **Zero Trust** - No exposed public ports
 
 ---
 
@@ -57,11 +67,46 @@ tailscale status             # ✓ Connected to same tailnet?
 
 ---
 
+## Secure HTTPS Access (Recommended)
+
+Once `remote_mts.sh` is running, access your inference server securely:
+
+```bash
+# From any device in your tailnet:
+curl https://instance-ub49m4fo-main.tail746f06.ts.net/v1/models
+
+# In Cursor/Aider/OpenWebUI:
+# Base URL: https://instance-ub49m4fo-main.tail746f06.ts.net/v1
+# API Key: founder-mode-unlocked
+```
+
+---
+
 ## To Stop
 
 - **Press Ctrl+C** on either side
 - Both scripts clean up automatically
 - No orphaned processes
+
+---
+
+## Troubleshooting
+
+### Check System Status
+```bash
+./mts-status.sh
+```
+
+### Run Unit Tests
+```bash
+./tests/mts-test.sh
+```
+
+### Verify Tailscale
+```bash
+tailscale --socket=/tmp/tailscaled.sock status
+tailscale --socket=/tmp/tailscaled.sock serve status
+```
 
 ---
 
