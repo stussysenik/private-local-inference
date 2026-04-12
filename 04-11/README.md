@@ -1,14 +1,14 @@
 # MTS Swarm - Ephemeral AI Inference
 
 > **Delete instance → Setup → Running → Optimized**  
-> The entire recipe is remembered.
+> The entire recipe is remembered in ONE file.
 
 ```bash
-# One command. Entire system. ~5 minutes.
-nix-shell --run spinup
+# The ONLY command you need to remember:
+nix develop
+mts
 
-# Or without Nix:
-./spinup.sh
+# That's it. ~5 minutes to working system.
 ```
 
 ## What is This?
@@ -63,31 +63,23 @@ spinup --restore backup-20240101
 ### Prerequisites
 - NVIDIA GPU (A100, H100, RTX 6000 Ada, etc.)
 - CUDA drivers installed
-- Tailscale account (free)
+- [Nix](https://nixos.org/download) installed (the ONE dependency)
 
-### 1. Spin Up (One Command)
+### The ONE Command
 
 ```bash
-# Clone and enter
+# Clone
 git clone https://github.com/stussysenik/private-local-inference.git
 cd private-local-inference/04-11
 
-# The magic command
-./spinup.sh
+# Enter environment
+nix develop
 
-# Or with Nix (pure reproducibility)
-nix-shell --run spinup
+# Start swarm
+mts
 ```
 
-This runs 8 phases automatically:
-1. **System** - Install git, curl, nodejs
-2. **Tailscale** - Network authentication
-3. **Repository** - Get code and CLI tools
-4. **Model** - Download GGUF (default: gemma-4-31B-q4)
-5. **Build** - Compile llama.cpp with CUDA
-6. **Start** - Launch inference server
-7. **Tunnel** - Configure Tailscale HTTPS
-8. **Verify** - Health checks
+That's it. The `flake.nix` contains the entire recipe and runs 8 phases automatically.
 
 ### 2. Connect Your Client
 
