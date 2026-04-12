@@ -189,11 +189,20 @@ HELP
           inherit mts llama-cpp;
         };
 
-        # Exa search setup script
+        # Exa search setup script (reads key from environment)
         setup-exa = pkgs.writeShellScriptBin "setup-exa" ''
-          mkdir -p ~/.config/opencode
+          if [ -z "$EXA_API_KEY" ]; then
+            echo "⚠️  EXA_API_KEY not set"
+            echo ""
+            echo "Get your key at: https://dashboard.exa.ai/api-keys"
+            echo "Then run: export EXA_API_KEY=your_key"
+            echo "Or add to: ~/.env.local"
+            exit 1
+          fi
           
-          cat > ~/.config/opencode/opencode.json << 'JSON'
+          # Setup OpenCode
+          mkdir -p ~/.config/opencode
+          cat > ~/.config/opencode/opencode.json << JSON
           {
             "websearch": {
               "provider": "exa"
@@ -204,17 +213,34 @@ HELP
                 "command": ["npx", "-y", "@exa/exa-mcp-server"],
                 "enabled": true,
                 "environment": {
-                  "EXA_API_KEY": "6484de31-469c-496b-b8e9-087aa9076901"
+                  "EXA_API_KEY": "$EXA_API_KEY"
                 }
               }
             }
           }
           JSON
           
-          echo "✓ Exa search configured for OpenCode"
-          echo "  API Key: 6484de31-469c-... (from your account)"
+          # Setup Pi
+          mkdir -p ~/.pi/agent
+          cat > ~/.pi/agent/mcp.json << JSON
+          {
+            "mcpServers": {
+              "exa": {
+                "command": "npx",
+                "args": ["-y", "@exa/exa-mcp-server"],
+                "env": {
+                  "EXA_API_KEY": "$EXA_API_KEY"
+                }
+              }
+            }
+          }
+          JSON
+          
+          echo "✓ Exa search configured:"
+          echo "  OpenCode: ~/.config/opencode/opencode.json"
+          echo "  Pi:       ~/.pi/agent/mcp.json"
           echo ""
-          echo "Restart OpenCode to use Exa search."
+          echo "Restart your agents to use Exa search."
         '';
 
         devShells.default = pkgs.mkShell {
@@ -237,7 +263,11 @@ HELP
             export PATH="${mts}/bin:${setup-exa}/bin:$PATH"
             export LD_LIBRARY_PATH="${pkgs.cudaPackages.cudatoolkit}/lib:${pkgs.linuxPackages.nvidia_x11}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             export CUDA_PATH="${pkgs.cudaPackages.cudatoolkit}"
-            export EXA_API_KEY="6484de31-469c-496b-b8e9-087aa9076901"
+            
+            # Load .env.local if exists
+            if [ -f .env.local ]; then
+              export $(grep -v '^#' .env.local | xargs)
+            fi
             
             mkdir -p /tmp/mts-swarm /mnt/data/models 2>/dev/null || true
             
@@ -248,9 +278,13 @@ HELP
             echo "╚══════════════════════════════════════════════════════════════╝"
             echo ""
             echo "  Inference: ${GREEN}mts${NC}"
-            echo "  Search:    ${GREEN}setup-exa${NC}"
+            echo "  Search:    ${GREEN}setup-exa${NC} (needs EXA_API_KEY)"
             echo ""
-            echo "  Exa API:   Configured (6484de31-469c-...)"
+            if [ -z "$EXA_API_KEY" ]; then
+              echo "  ⚠️  Set EXA_API_KEY in .env.local or environment"
+            else
+              echo "  ✓ Exa API key loaded"
+            fi
             echo ""
           '';
         };
