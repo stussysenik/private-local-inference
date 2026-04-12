@@ -1,112 +1,317 @@
-# 🚀 The "Claude Code Killer": Private Inference Swarm
+# MTS Swarm - Ephemeral AI Inference
 
-This repository manages an indestructible, tiered AI inference swarm on a single NVIDIA A100 80GB. Orchestrated by **Elixir OTP**, it provides "Symphony-style" durable execution, nanosecond hypertime telemetry, and auto-correcting inference.
+> **Delete instance → Setup → Running → Optimized**  
+> The entire recipe is remembered.
 
----
-
-## 🏛️ Core Philosophy
-See **[VISION.md](VISION.md)** for the "MTS-First" architectural principles:
-- **The VRAM Wall is the Strategy:** 100% GPU for Speed Demons.
-- **The Consultant Pattern:** Dynamic Model Paging from NVMe.
-- **Sovereign Cloud:** Zero API cost, total privacy.
-
----
-
----
-
-## 🔑 Tailscale API Access (The Sovereign Bridge)
-To use this cluster in **Cursor**, **Aider**, or **OpenWebUI** from any of your devices, use these exact settings. 
-
-> **Note:** Run `tailscale ip -4` on the server to get your actual Tailscale IP, and `tailscale status --self` to see your hostname.
-
-### **A. Secure HTTPS Access (Recommended)**
-Use Tailscale's automatic HTTPS for encrypted, secure access from any device in your tailnet.
 ```bash
-# Enable Tailscale HTTPS serve (run once on server)
-tailscale serve https / http://127.0.0.1:11434
+# One command. Entire system. ~5 minutes.
+nix-shell --run spinup
 
-# Get your Tailscale FQDN
-tailscale serve status  # Shows: https://<hostname>.<tailnet>.ts.net/
+# Or without Nix:
+./spinup.sh
 ```
 
-- **OpenAI Base URL:** `https://<your-hostname>.<tailnet>.ts.net/v1` (get from `tailscale serve status`)
-- **API Key:** `founder-mode-unlocked` (Any string works)
-- **Security:** Automatic TLS certificates via Tailscale
+## What is This?
 
-### **B. Primary Swarm (Ollama Orchestrated)**
-Use this for **High-Frequency Switching** between all models (Gemma, GLM, Kimi).
-- **OpenAI Base URL:** `http://<your-tailscale-ip>:11434/v1` (get from `tailscale ip -4`)
-- **API Key:** `founder-mode-unlocked` (Any string works)
-- **Models:** `gemma-4`, `glm-5.1`, `kimi-k2.5`
+MTS (Model Training/Inference Swarm) is a **reproducible, ephemeral AI inference infrastructure**. 
 
-### **C. Ultra-Fast Coding Gateway (vLLM)**
-Use this for **Sub-Second Latency** on coding tasks.
-- **OpenAI Base URL:** `http://<your-tailscale-ip>:8000/v1` (get from `tailscale ip -4`)
-- **API Key:** `not-needed`
-- **Model:** `gemma-4`
+Designed for the reality that:
+- Instances are temporary
+- Models change daily  
+- Setup should be instant
+- The recipe must be remembered
 
----
+## The One-Command Experience
 
-## 📑 Table of Contents
-1. [Quick Start (Ignite the Swarm)](#1-quick-start-ignite-the-swarm)
-2. [The Model Swarm (Tiers)](#2-the-model-swarm-tiers)
-3. [Founder's Mode: Elixir Master Features](#3-founders-mode-elixir-master-features)
-4. [Hypertime Archival & Telemetry](#4-hypertime-archival--telemetry)
-5. [System Safety Caps & Memory Guard](#5-system-safety-caps--memory-guard)
-
-
----
-
-## 3. The Model Swarm (Tiers)
-The swarm is configured for high-frequency swapping with a **10-minute keep-alive**.
-
-| Tier | Model | Context | Primary Use Case | Features |
-| :--- | :--- | :--- | :--- | :--- |
-| **Fast** | `gemma-4` | 256k | Daily coding, unit tests, rapid refactoring. | Native Vision, Parallel Tool Calls, Prompt Caching, Thinking Mode |
-| **Deep** | `glm-5.1` | 128k | Architectural planning, deep reasoning, logic audits. |
-| **Vision** | `kimi-k2.5` | 256k | Video-to-code, complex UI/UX analysis. |
-
----
-
-## 4. Video-to-Code Pipeline (Kimi K2.5)
-The cluster features a dedicated **Video-to-Code** workflow orchestrated by Elixir and Python. It automatically handles link downloading, frame sampling, and multimodal inference.
-
-### **Usage (Programmatic)**
-To test a video link (YouTube or direct `.mp4`):
 ```bash
-cd session_guardian
-mix swarm.video_test "https://your-video-link.com"
+# Fresh instance → Working system
+spinup
+
+# Different model? Same command.
+spinup --model llama-3-70B-q4
+
+# Restore from yesterday?
+spinup --restore backup-20240101
 ```
 
-### **Kimi K2.5 Constraints**
-- **Hardware:** Requires 240GB+ unified memory (managed via A100 VRAM + CPU offloading).
-- **Video Optimization:** 60–90 seconds of navigation is the "sweet spot" for accuracy.
-- **Resolution:** Supports up to 4K; internally downscaled to 512px frames for context efficiency.
-- **Context:** 256K tokens (massive context for long frame sequences).
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     YOUR DEVICE                              │
+│  (Cursor, OpenCode, Pi, any OpenAI-compatible client)       │
+└──────────────────┬──────────────────────────────────────────┘
+                   │ HTTPS
+                   ▼
+┌─────────────────────────────────────────────────────────────┐
+│                  TAILSCALE TUNNEL                            │
+│         (WireGuard, automatic TLS, tailnet only)            │
+└──────────────────┬──────────────────────────────────────────┘
+                   │
+                   ▼
+┌─────────────────────────────────────────────────────────────┐
+│                LLAMA.CPP SERVER                              │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
+│  │  Flash Attn │  │ Cont. Batch │  │  KV Cache q8_0      │ │
+│  └─────────────┘  └─────────────┘  └─────────────────────┘ │
+│                    NVIDIA GPU (CUDA)                         │
+└─────────────────────────────────────────────────────────────┘
+```
+
+## Quick Start
+
+### Prerequisites
+- NVIDIA GPU (A100, H100, RTX 6000 Ada, etc.)
+- CUDA drivers installed
+- Tailscale account (free)
+
+### 1. Spin Up (One Command)
+
+```bash
+# Clone and enter
+git clone https://github.com/stussysenik/private-local-inference.git
+cd private-local-inference/04-11
+
+# The magic command
+./spinup.sh
+
+# Or with Nix (pure reproducibility)
+nix-shell --run spinup
+```
+
+This runs 8 phases automatically:
+1. **System** - Install git, curl, nodejs
+2. **Tailscale** - Network authentication
+3. **Repository** - Get code and CLI tools
+4. **Model** - Download GGUF (default: gemma-4-31B-q4)
+5. **Build** - Compile llama.cpp with CUDA
+6. **Start** - Launch inference server
+7. **Tunnel** - Configure Tailscale HTTPS
+8. **Verify** - Health checks
+
+### 2. Connect Your Client
+
+After spinup completes, you'll see:
+```
+✓ Swarm is live: https://your-host.tailxxxx.ts.net
+```
+
+Use this URL in any OpenAI-compatible client:
+- **Base URL**: `https://your-host.tailxxxx.ts.net/v1`
+- **API Key**: Any string (e.g., `founder-mode`)
+- **Model**: The GGUF filename (e.g., `gemma-4-31B-it-Q4_K_M.gguf`)
+
+### 3. Daily Operations
+
+```bash
+# Check health
+mts status
+
+# Stream logs  
+mts logs -f
+
+# Diagnose issues
+mts doctor
+
+# Setup agent search
+mts search --brave-api-key YOUR_KEY
+```
+
+### 4. Change Model (Adapting Daily)
+
+```bash
+# Download different model
+download-model llama-3-70B-q4
+
+# Edit config to use it
+vim config/mts.conf
+
+# Restart with new model
+mts down && mts up
+```
+
+### 5. Tear Down (When Done)
+
+```bash
+# Save state
+dayturn backup
+
+# Clean shutdown  
+dayturn teardown
+
+# [terminate instance]
+```
+
+Tomorrow on a new instance:
+```bash
+spinup --restore backup-20240101
+```
+
+## Commands Reference
+
+### `spinup` - One Command to Rule Them All
+```bash
+spinup                      # Full setup
+spinup --model gemma-4      # Specific model
+spinup --restore backup     # Restore state
+```
+
+### `mts` - Swarm Control
+```bash
+mts up              # Start swarm
+mts down            # Stop swarm
+mts status          # Health check
+mts status --watch  # Live monitoring
+mts logs -f         # Stream logs
+mts doctor          # Diagnose
+mts tunnel          # Show Tailscale status
+mts search          # Setup agent search
+```
+
+### `dayturn` - Ephemeral Workflow
+```bash
+dayturn init        # First-time setup
+dayturn backup      # Save state
+dayturn restore     # Restore state
+dayturn verify      # Check system
+dayturn teardown    # Clean shutdown
+```
+
+### `download-model` - Model Management
+```bash
+download-model gemma-4-31B-q4
+download-model llama-3-70B-q4
+download-model <url>    # Direct URL
+```
+
+## The Recipe Files
+
+| File | Purpose |
+|------|---------|
+| `flake.nix` | Nix system definition |
+| `default.nix` | Pure Nix environment |
+| `shell.nix` | Dev shell |
+| `spinup.sh` | The 8-phase orchestration |
+| `config/mts.conf` | Runtime configuration |
+| `dayturn.sh` | Backup/restore workflow |
+| `download-model.sh` | Model fetcher |
+| `bin/mts` | CLI controller |
+
+## Philosophy: The Recipe is Remembered
+
+**Traditional approach:**
+- Write 50-step setup doc
+- Forget to update it
+- Spend 2 hours debugging
+- Still not identical
+
+**Nix approach:**
+```bash
+nix-shell --run spinup
+# Exact same system. Every time.
+```
+
+The entire infrastructure is **code**:
+- Exact package versions
+- Build flags as configuration
+- Service definitions
+- Environment variables
+
+Delete the instance. Create new one. Run command. Identical system.
+
+## Documentation
+
+- **[NIX_PHILOSOPHY.md](NIX_PHILOSOPHY.md)** - Why Nix matters
+- **[OPERATIONS.md](OPERATIONS.md)** - Complete operations guide
+- **[DAYTURN_QUICKREF.md](DAYTURN_QUICKREF.md)** - 5-minute migration
+- **[AGENT_SEARCH_SETUP.md](AGENT_SEARCH_SETUP.md)** - Internet search for agents
+
+## Environment Variables
+
+```bash
+SPINUP_MODEL=gemma-4-31B-q4    # Default model
+SPINUP_CTX=262144              # Context size
+SPINUP_FLASH_ATTN=true         # Flash attention
+SPINUP_CB=true                 # Continuous batching
+BRAVE_API_KEY=xxx              # Search API key
+```
+
+## Make Targets
+
+```bash
+make build              # Build llama.cpp
+make install            # Install to ~/.local/bin
+make test               # Run tests
+make up/down/logs       # Runtime shortcuts
+make dayturn-backup     # Save state
+```
+
+## Supported Models
+
+Preset downloads available:
+- `gemma-4-31B-q4` - Gemma 4 31B Q4_K_M (~18GB)
+- `gemma-4-27B-q4` - Gemma 4 27B Q4_K_M (~16GB)  
+- `llama-3-70B-q4` - Llama 3 70B Q4_K_M (~40GB)
+- `mixtral-8x7B-q4` - Mixtral 8x7B Q4_K_M (~28GB)
+
+Or any GGUF URL:
+```bash
+download-model https://example.com/model.gguf
+```
+
+## Troubleshooting
+
+**"spinup: command not found"**
+```bash
+./spinup.sh
+# Or: nix-shell --run spinup
+```
+
+**"No GPU detected"**
+- Check: `nvidia-smi`
+- Ensure CUDA drivers installed
+- Verify GPU has enough VRAM
+
+**"Tailscale not connecting"**
+```bash
+sudo tailscale up
+# Follow auth prompts
+```
+
+**"Model download slow"**
+```bash
+# Install aria2 for faster downloads
+sudo apt install aria2
+```
+
+## Advanced: NixOS Module
+
+For NixOS machines, declare the entire system:
+
+```nix
+# /etc/nixos/configuration.nix
+services.mts-swarm = {
+  enable = true;
+  model = "/mnt/data/models/gemma-4-31B-it-Q4_K_M.gguf";
+  contextSize = 262144;
+  optimizations = {
+    flashAttention = true;
+    continuousBatching = true;
+  };
+};
+```
+
+```bash
+sudo nixos-rebuild switch
+# Entire system configured declaratively
+```
+
+## License
+
+MIT - The recipe is free to use, modify, and share.
 
 ---
 
-## 5. Founder's Mode: Elixir Master Features
-The Elixir node (`SessionGuardian`) acts as the "Symphony" orchestrator:
-- **Durable Agents:** Every agent is a GenServer snapshotting its state to disk. If the machine crashes, the agent resumes exactly where it left off.
-- **Self-Correction Loop:** The system auto-detects Python/Elixir/Shell syntax errors and re-prompts the model for an instant fix.
-- **Tool-Call Detection:** All "intent to act" (e.g., `call:get_weather()`) is identified and logged to the WAL for agentic traceability.
+**The infrastructure is ephemeral. The recipe is eternal.**
 
----
-
-## 5. Hypertime Archival & Telemetry
-Every conversation is recorded with nanosecond precision in a date-organized archive.
-
-**Browsing History:**
-- `mix swarm.archive list` — See available days.
-- `mix swarm.archive day YYYY-MM-DD` — List sessions for a specific day.
-- `mix swarm.archive show YYYY-MM-DD <id>` — Full hypertime conversation trace.
-
-**Deep Analytics:**
-- Use `python3 telemetry.py` or `julia deep_analytics.jl` to view "Core Value Density" and "Tokenomics Alpha" (Savings vs. OpenAI).
-
----
-
-## 6. System Safety Caps & Memory Guard
-- **Concurrency Cap:** The system enforces a **max of 8 parallel agents** to prevent VRAM leakage.
-- **Backpressure:** If 28 agents are requested, Elixir queues them in safe batches of 8, protecting the A100's 80GB VRAM from exhaustion.
+Delete. Spin up. Exact same system. Every time.
