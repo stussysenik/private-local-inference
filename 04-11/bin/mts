@@ -186,11 +186,26 @@ cmd_logs() {
 }
 
 cmd_tunnel() {
+    # Auto-detect tailscale socket (test which one actually works)
+    local ts_socket=""
+    if timeout 1 tailscale --socket="/var/run/tailscale/tailscaled.sock" ip -4 >/dev/null 2>&1; then
+        ts_socket="/var/run/tailscale/tailscaled.sock"
+    elif timeout 1 tailscale --socket="/tmp/tailscaled.sock" ip -4 >/dev/null 2>&1; then
+        ts_socket="/tmp/tailscaled.sock"
+    fi
+    
     info "Tailscale tunnel status:"
-    tailscale serve status 2>/dev/null || {
-        err "Tailscale not available. Install: https://tailscale.com/download"
-        exit 1
-    }
+    if [ -n "$ts_socket" ]; then
+        tailscale --socket="$ts_socket" serve status 2>/dev/null || {
+            err "Tailscale not available. Install: https://tailscale.com/download"
+            exit 1
+        }
+    else
+        tailscale serve status 2>/dev/null || {
+            err "Tailscale not available. Install: https://tailscale.com/download"
+            exit 1
+        }
+    fi
     echo ""
     info "To reset tunnel:"
     echo "  tailscale serve --reset"
@@ -205,6 +220,14 @@ cmd_doctor() {
     info "Running MTS diagnostics..."
     echo ""
     
+    # Auto-detect tailscale socket (test which one actually works)
+    local ts_socket=""
+    if timeout 1 tailscale --socket="/var/run/tailscale/tailscaled.sock" ip -4 >/dev/null 2>&1; then
+        ts_socket="/var/run/tailscale/tailscaled.sock"
+    elif timeout 1 tailscale --socket="/tmp/tailscaled.sock" ip -4 >/dev/null 2>&1; then
+        ts_socket="/tmp/tailscaled.sock"
+    fi
+    
     # Check llama-server
     if pgrep -f "llama-server" > /dev/null; then
         ok "llama-server: running"
@@ -216,15 +239,24 @@ cmd_doctor() {
     # Check Tailscale
     if pgrep -x "tailscaled" > /dev/null; then
         ok "tailscaled: running"
-        tailscale status --self 2>/dev/null | awk '{print "  IP:", $1, "Hostname:", $2}'
+        if [ -n "$ts_socket" ]; then
+            tailscale --socket="$ts_socket" ip -4 2>/dev/null | xargs -I{} echo "  IP: {}"
+        fi
     else
         err "tailscaled: not running"
     fi
     
     # Check HTTPS serve
-    if tailscale serve status 2>/dev/null | grep -q "https://"; then
+    local serve_status=""
+    if [ -n "$ts_socket" ]; then
+        serve_status=$(tailscale --socket="$ts_socket" serve status 2>/dev/null)
+    else
+        serve_status=$(tailscale serve status 2>/dev/null)
+    fi
+    
+    if echo "$serve_status" | grep -q "https://"; then
         ok "Tailscale HTTPS: active"
-        tailscale serve status | grep "https://" | sed 's/^/  /'
+        echo "$serve_status" | grep "https://" | sed 's/^/  /'
     else
         warn "Tailscale HTTPS: not configured"
     fi
