@@ -189,12 +189,41 @@ HELP
           inherit mts llama-cpp;
         };
 
+        # Exa search setup script
+        setup-exa = pkgs.writeShellScriptBin "setup-exa" ''
+          mkdir -p ~/.config/opencode
+          
+          cat > ~/.config/opencode/opencode.json << 'JSON'
+          {
+            "websearch": {
+              "provider": "exa"
+            },
+            "mcp": {
+              "exa": {
+                "type": "local",
+                "command": ["npx", "-y", "@exa/exa-mcp-server"],
+                "enabled": true,
+                "environment": {
+                  "EXA_API_KEY": "6484de31-469c-496b-b8e9-087aa9076901"
+                }
+              }
+            }
+          }
+          JSON
+          
+          echo "✓ Exa search configured for OpenCode"
+          echo "  API Key: 6484de31-469c-... (from your account)"
+          echo ""
+          echo "Restart OpenCode to use Exa search."
+        '';
+
         devShells.default = pkgs.mkShell {
           name = "mts-swarm";
           
           buildInputs = [
             mts
             llama-cpp
+            setup-exa
             pkgs.tailscale
             pkgs.curl
             pkgs.jq
@@ -205,9 +234,10 @@ HELP
           ];
           
           shellHook = ''
-            export PATH="${mts}/bin:$PATH"
+            export PATH="${mts}/bin:${setup-exa}/bin:$PATH"
             export LD_LIBRARY_PATH="${pkgs.cudaPackages.cudatoolkit}/lib:${pkgs.linuxPackages.nvidia_x11}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             export CUDA_PATH="${pkgs.cudaPackages.cudatoolkit}"
+            export EXA_API_KEY="6484de31-469c-496b-b8e9-087aa9076901"
             
             mkdir -p /tmp/mts-swarm /mnt/data/models 2>/dev/null || true
             
@@ -217,13 +247,10 @@ HELP
             echo "║           🚀 MTS SWARM - ONE COMMAND                         ║"
             echo "╚══════════════════════════════════════════════════════════════╝"
             echo ""
-            echo "  Just run: ${GREEN}mts${NC}"
+            echo "  Inference: ${GREEN}mts${NC}"
+            echo "  Search:    ${GREEN}setup-exa${NC}"
             echo ""
-            echo "  Or with options:"
-            echo "    MTS_MODEL=llama-3-70B mts up"
-            echo "    MTS_CTX=131072 mts up"
-            echo ""
-            echo "  That's it. The entire recipe is remembered."
+            echo "  Exa API:   Configured (6484de31-469c-...)"
             echo ""
           '';
         };
