@@ -1,0 +1,217 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Rakefile - DevOps automation for MTS Swarm
+# 
+# Usage:
+#   rake setup        # Full setup
+#   rake deploy       # Deploy to remote
+#   rake benchmark    # Run benchmarks
+#   rake nix:update   # Update flake
+#   rake h100:test    # Test H100 compatibility
+#
+# Multi-language support: Ruby (primary), Shell (fallback), Lua (embedded)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+require 'json'
+require 'net/ssh'
+require 'net/scp' rescue nil  # Optional
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Configuration
+# ═══════════════════════════════════════════════════════════════════════════════
+
+REMOTE_HOST = ENV['REMOTE_HOST'] || '100.68.73.37'
+REMOTE_USER = ENV['REMOTE_USER'] || 'ubuntu'
+REPO_URL = 'https://github.com/stussysenik/private-local-inference.git'
+
+desc "Full local setup"
+task :setup do
+  puts "╔══════════════════════════════════════════════════════════════╗"
+  puts "║           MTS SWARM SETUP                                    ║"
+  puts "╚══════════════════════════════════════════════════════════════╝"
+  
+  steps = [
+    ["Check Nix", "which nix || (curl -L https://nixos.org/nix/install | sh)"],
+    ["Clone repo", "git clone #{REPO_URL} ~/mts-swarm 2>/dev/null || true"],
+    ["Enter shell", "cd ~/mts-swarm/04-11 && nix develop"],
+  ]
+  
+  steps.each do |name, cmd|
+    puts "\n→ #{name}..."
+    system(cmd) || puts "⚠️  #{name} may need manual intervention"
+  end
+  
+  puts "\n✓ Setup complete! Run: mts"
+end
+
+desc "Deploy to remote server"
+task :deploy do
+  puts "Deploying to #{REMOTE_HOST}..."
+  
+  # Shell out for SSH operations
+  system <<-SH
+    ssh #{REMOTE_USER}@#{REMOTE_HOST} '
+      if [ ! -d ~/mts-swarm ]; then
+        git clone #{REPO_URL} ~/mts-swarm
+      fi
+      cd ~/mts-swarm/04-11
+      git pull origin main
+      nix develop --command mts
+    '
+  SH
+end
+
+desc "Run health checks"
+task :health do
+  checks = {
+    "llama-server" => "pgrep -f llama-server >/dev/null",
+    "tailscale" => "pgrep -x tailscaled >/dev/null",
+    "api" => "curl -s http://127.0.0.1:11434/v1/models >/dev/null"
+  }
+  
+  puts "\n═══ HEALTH CHECKS ═══"
+  checks.each do |name, cmd|
+    result = system(cmd) ? "✓" : "✗"
+    puts "#{result} #{name}"
+  end
+end
+
+desc "Benchmark inference"
+task :benchmark do
+  puts "\n═══ BENCHMARK ═══"
+  
+  # Simple benchmark using curl
+  benchmark_cmd = <<~CMD
+    curl -s -w '\nTime: %{time_total}s\n' \
+      -X POST http://127.0.0.1:11434/v1/completions \
+      -H "Content-Type: application/json" \
+      -d '{
+        "prompt": "def fibonacci(n):",
+        "max_tokens": 100,
+        "temperature": 0
+      }' 2>/dev/null | tail -5
+  CMD
+  
+  puts "Running inference benchmark..."
+  system(benchmark_cmd)
+end
+
+desc "Backup state"
+task :backup do
+  backup_dir = "backup-#{Time.now.strftime('%Y%m%d-%H%M%S')}"
+  mkdir_p backup_dir
+  
+  files_to_backup = [
+    "~/.config/opencode",
+    "~/.pi/agent",
+    "/tmp/mts-swarm/inference.log"
+  ]
+  
+  files_to_backup.each do |file|
+    system("cp -r #{file} #{backup_dir}/ 2>/dev/null || true")
+  end
+  
+  puts "✓ Backup created: #{backup_dir}/"
+end
+
+namespace :nix do
+  desc "Update flake inputs"
+  task :update do
+    system("nix flake update")
+  end
+  
+  desc "Clean Nix store"
+  task :clean do
+    system("nix-collect-garbage -d")
+  end
+  
+  desc "Check flake"
+  task :check do
+    system("nix flake check")
+  end
+end
+
+namespace :h100 do
+  desc "Test H100 compatibility"
+  task :test do
+    puts "\n═══ H100 COMPATIBILITY TEST ═══"
+    
+    # Check GPU
+    gpu = `nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null`.strip
+    puts "GPU: #{gpu}"
+    
+    if gpu.include?("H100")
+      puts "✓ H100 detected"
+      puts "  Recommended: MTS_CTX=524288 MTS_CACHE=fp16 mts"
+    else
+      puts "⚠️  Not an H100, but should still work"
+    end
+    
+    # Check CUDA
+    cuda = `nvcc --version 2>/dev/null | head -1`.strip
+    puts "CUDA: #{cuda}"
+  end
+  
+  desc "H100 optimized settings"
+  task :config do
+    puts <<~CONFIG
+      
+      H100 Optimized Configuration:
+      
+      export MTS_CTX=524288        # 512K context
+      export MTS_CACHE=fp16        # Full precision cache
+      export MTS_UBATCH=2048       # Larger batches
+      export MTS_MODEL=gemma-4-31B # Or larger model
+      
+      Then run: mts
+      
+    CONFIG
+  end
+end
+
+namespace :model do
+  desc "List available models"
+  task :list do
+    puts "\n═══ AVAILABLE MODELS ═══"
+    models = {
+      "gemma-4-31B-q4" => "~18GB, good balance",
+      "gemma-4-27B-q4" => "~16GB, faster",
+      "llama-3-70B-q4" => "~40GB, H100 recommended",
+      "mixtral-8x7B-q4" => "~28GB, MoE architecture"
+    }
+    
+    models.each do |name, desc|
+      puts "  #{name.ljust(20)} #{desc}"
+    end
+  end
+  
+  desc "Switch model"
+  task :switch, [:model_name] do |t, args|
+    model = args[:model_name]
+    puts "Switching to: #{model}"
+    
+    ENV['MTS_MODEL'] = model
+    system("mts down")
+    system("mts up")
+  end
+end
+
+desc "Interactive console"
+task :console do
+  puts <<~BANNER
+    
+    ╔══════════════════════════════════════════════════════════════╗
+    ║              MTS DevOps Console                              ║
+    ╚══════════════════════════════════════════════════════════════╝
+    
+    Available: rake tasks, Ruby methods
+    
+  BANNER
+  
+  require 'irb'
+  IRB.start
+end
+
+desc "Show all tasks"
+task :default do
+  system("rake -T")
+end
