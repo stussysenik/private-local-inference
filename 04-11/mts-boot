@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# ═══════════════════════════════════════════════════════════════════════════════
+# mts-boot - The ONE thing you need to remember
+#
+# Usage: Just run it. Anywhere. It handles everything.
+#   ./mts-boot          # Full setup from scratch
+#   ./mts-boot status   # Check if running
+#   ./mts-boot down     # Stop everything
+#   ./mts-boot backup   # Save before terminating
+#
+# That's it. One command. Infinite reproducibility.
+# ═══════════════════════════════════════════════════════════════════════════════
+
+set -e
+
+# Colors
+GREEN='\033[0;32m' BLUE='\033[0;34m' CYAN='\033[0;36m' NC='\033[0m'
+ok() { echo -e "${GREEN}✓${NC} $1"; }
+info() { echo -e "${BLUE}→${NC} $1"; }
+step() { echo -e "\n${CYAN}═══ $1 ═══${NC}"; }
+
+# Auto-detect best path
+if command -v nix-shell &>/dev/null; then
+    HAS_NIX=true
+else
+    HAS_NIX=false
+fi
+
+CMD="${1:-up}"
+
+case "$CMD" in
+    up|start|boot|"")
+        step "BOOTING MTS SWARM"
+        
+        if $HAS_NIX; then
+            info "Using Nix (pure reproducibility)"
+            exec nix-shell --run "spinup"
+        else
+            info "Using direct script"
+            if [[ -f "spinup.sh" ]]; then
+                exec ./spinup.sh
+            else
+                info "Downloading spinup..."
+                curl -fsSL https://raw.githubusercontent.com/stussysenik/private-local-inference/main/04-11/spinup.sh | bash
+            fi
+        fi
+        ;;
+        
+    down|stop|kill)
+        step "STOPPING MTS SWARM"
+        pkill -f llama-server 2>/dev/null && ok "llama-server stopped" || echo "Not running"
+        ok "Done"
+        ;;
+        
+    status|health|check)
+        step "SWARM HEALTH"
+        pgrep -f llama-server >/dev/null && ok "llama-server: running" || echo "llama-server: stopped"
+        pgrep -x tailscaled >/dev/null && ok "tailscaled: running" || echo "tailscaled: stopped"
+        curl -s http://127.0.0.1:11434/v1/models >/dev/null 2>&1 && ok "API: responding" || echo "API: not responding"
+        ;;
+        
+    backup|save)
+        step "BACKUP STATE"
+        if [[ -f "dayturn.sh" ]]; then
+            ./dayturn.sh backup
+        else
+            info "Installing dayturn..."
+            curl -fsSL https://raw.githubusercontent.com/stussysenik/private-local-inference/main/04-11/dayturn.sh | bash -s backup
+        fi
+        ;;
+        
+    restore|load)
+        step "RESTORE STATE"
+        if [[ -f "dayturn.sh" ]]; then
+            ./dayturn.sh restore
+        else
+            curl -fsSL https://raw.githubusercontent.com/stussysenik/private-local-inference/main/04-11/dayturn.sh | bash -s restore
+        fi
+        ;;
+        
+    nix|shell)
+        step "ENTERING NIX SHELL"
+        if $HAS_NIX; then
+            exec nix-shell
+        else
+            echo "Nix not installed. Get it: https://nixos.org/download"
+            exit 1
+        fi
+        ;;
+        
+    help|--help|-h)
+        cat << 'EOF'
+╔══════════════════════════════════════════════════════════════╗
+║                    mts-boot                                  ║
+║                                                              ║
+║  The ONE command you need to remember.                       ║
+║                                                              ║
+║  Usage:                                                      ║
+║    ./mts-boot          → Start everything (auto-detects)    ║
+║    ./mts-boot status   → Check health                        ║
+║    ./mts-boot down     → Stop everything                     ║
+║    ./mts-boot backup   → Save state                          ║
+║    ./mts-boot restore  → Restore state                       ║
+║    ./mts-boot nix      → Enter Nix shell                     ║
+║                                                              ║
+║  That's it. One command. Infinite reproducibility.           ║
+╚══════════════════════════════════════════════════════════════╝
+EOF
+        ;;
+        
+    *)
+        echo "Unknown: $CMD"
+        echo "Try: ./mts-boot help"
+        exit 1
+        ;;
+esac
