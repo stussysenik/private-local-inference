@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# L4 action: start llama-server serving Gemma 4 31B UD-Q4_K_XL on :11434.
+#
+# Uses llama.cpp llama-server (not ollama) because ollama's bundled llama.cpp
+# cannot load LLM_ARCH_GEMMA4 as of 0.20.7. See
+# archive/experiments/2026-04-14-gemma4-bringup.md Trap 7.
+set -euo pipefail
+
+repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || realpath "$(dirname "$0")/..")"
+
+if [ -f "$repo_root/.env.local" ]; then
+    set -a
+    . "$repo_root/.env.local"
+    set +a
+fi
+# shellcheck source=/dev/null
+. "$repo_root/models.conf"
+
+MODEL_DIR="${MODEL_DIR:-/home/ubuntu/models}"
+WEIGHT_FILE="${GEMMA4_FILE:-gemma-4-31B-it-UD-Q4_K_XL.gguf}"
+MMPROJ_FILE="${GEMMA4_MMPROJ:-mmproj-F16.gguf}"
+CTX="${GEMMA4_CTX:-262144}"
+# Parallel slots for concurrent agents (pi-agent subagents, opencode tabs,
+# etc.). `-c` is split across slots: c=262144 np=4 → 64k tokens per slot.
+# Bump NP higher if you need more concurrency; bump CTX alongside it if you
+# want each slot to keep 64k+.
+NP="${GEMMA4_PARALLEL:-4}"
+PORT="${LLAMA_SERVER_PORT:-11434}"
+HOST="${LLAMA_SERVER_HOST:-127.0.0.1}"
+API_KEY="${LLAMA_SERVER_API_KEY:-sk-local}"
+
+weight_path="$MODEL_DIR/$WEIGHT_FILE"
+mmproj_path="$MODEL_DIR/$MMPROJ_FILE"
+alias_name="${WEIGHT_FILE%.gguf}"
+
+log() { printf '[mts-serve-gemma4] %s\n' "$*" >&2; }
+
+if [ ! -f "$weight_path" ]; then
+    log "FATAL: weights missing at $weight_path. Run 'mts pull gemma4' first."
+    exit 2
+fi
+
+# Locate llama-server. Priority: explicit env → default build dir → PATH.
+bin="${LLAMA_SERVER_BIN:-}"
+if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+    bin="$repo_root/.mts/llama.cpp/build/bin/llama-server"
+fi
+if [ ! -x "$bin" ]; then
+    bin="$(command -v llama-server || true)"
+fi
+if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+    log "llama-server not found — building from source (one-time, ~5-10 min)..."
+    build_out="$("$repo_root/bin/mts-build-llama-cpp")"
+    bin="${build_out#LLAMA_SERVER_BIN=}"
+fi
+log "using $bin"
+
+# Already up? Reuse — but only if the alias matches ours AND the slot count
+# matches what we'd launch now. A stale ollama from the pre-llama-server era
+# often still holds :11434 and advertises a bogus `mts-gemma4:latest`; and an
+# older llama-server from earlier in this session may be single-slot while we
+# now want `-np $NP` for parallel agents.
+reuse_ok=0
+if curl -fsS "http://${HOST}:${PORT}/v1/models" 2>/dev/null \
+     | grep -q "\"$alias_name\""; then
+    # /props reports n_slots; llama-server 401s it without the API key.
+    live_slots=$(curl -fsS -H "Authorization: Bearer ${API_KEY}" "http://${HOST}:${PORT}/props" 2>/dev/null \
+                 | python3 -c 'import json,sys; print(json.load(sys.stdin).get("total_slots",1))' 2>/dev/null || echo 1)
+    if [ "$live_slots" -ge "$NP" ]; then
+        log "already serving $alias_name on :$PORT (slots=$live_slots)"
+        printf '{"alias":"%s","endpoint":"http://%s:%s/v1","slots":%s}\n' "$alias_name" "$HOST" "$PORT" "$live_slots"
+        exit 0
+    fi
+    log "live server has only $live_slots slot(s), need $NP — restarting"
+fi
+
+# Port held by something else (stale ollama, old llama-server, etc.)? Kill it.
+if ss -tlnp 2>/dev/null | grep -q ":${PORT} "; then
+    holder_pid=$(ss -tlnp 2>/dev/null | awk -v p=":${PORT} " '$0 ~ p {match($0,/pid=([0-9]+)/,a); if (a[1]) print a[1]; exit}')
+    if [ -n "${holder_pid:-}" ]; then
+        log "killing stale :$PORT holder (pid=$holder_pid)"
+        kill "$holder_pid" 2>/dev/null || true
+        sleep 2
+    fi
+fi
+
+mkdir -p /tmp/mts
+
+args=(
+    -m "$weight_path"
+    -c "$CTX"
+    -np "$NP"
+    --cont-batching
+    -ngl 999
+    --host "$HOST"
+    --port "$PORT"
+    --api-key "$API_KEY"
+    --alias "$alias_name"
+    --jinja
+)
+if [ -f "$mmproj_path" ]; then
+    args+=(--mmproj "$mmproj_path")
+else
+    log "WARN: mmproj missing at $mmproj_path — vision disabled"
+fi
+
+# CUDA runtime libs live at /usr/local/cuda/lib64 on Thunder but aren't in the
+# default ld.so.cache. Export for this process and children so llama-server can
+# dlopen libcudart.so.12 / libcublas.so.12 without sudo ldconfig.
+export LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}"
+
+log "launching: $bin ${args[*]}"
+setsid nohup env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" "$bin" "${args[@]}" \
+    > /tmp/mts/llama-server.log 2>&1 < /dev/null &
+disown 2>/dev/null || true
+
+# Poll /v1/models until green. 31B Q4 + 256K ctx mmap takes ~30-60s to warm.
+for _ in $(seq 1 60); do
+    if curl -fsS "http://${HOST}:${PORT}/v1/models" 2>/dev/null \
+         | grep -q "\"$alias_name\""; then
+        log "GREEN: $alias_name on http://${HOST}:${PORT}/v1 (parallel=$NP, ctx=$CTX)"
+        printf '{"alias":"%s","endpoint":"http://%s:%s/v1","slots":%s,"ctx":%s}\n' "$alias_name" "$HOST" "$PORT" "$NP" "$CTX"
+        exit 0
+    fi
+    sleep 3
+done
+
+log "ERROR: model not visible in /v1/models after 180s"
+log "tail of /tmp/mts/llama-server.log:"
+tail -30 /tmp/mts/llama-server.log >&2 || true
+exit 3

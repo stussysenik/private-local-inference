@@ -1,53 +1,99 @@
-# 🚀 The "Claude Code Killer": Private Inference Swarm
+# MTS — Private Gemma 4 31B Inference
 
-This repository manages a sovereign, tiered AI inference swarm. After **72 hours of intense debugging and architectural shifts**, the system is now ready for stable operation.
+Sovereign, A100-hosted Gemma 4 31B (UD-Q4_K_XL, 256 K ctx, vision, native tool-calling)
+served by `llama-server` with **4 parallel slots** for concurrent agents. Default
+client surface is **pi-agent**; opencode works too.
 
----
+## Fewest commands, fresh rental
 
-## 🏛️ Project Goal
-To build an indestructible, high-performance private inference cluster (A100/A6000) orchestrated by Elixir, providing sub-second latency for coding and multimodal (Video-to-Code) tasks with 100% privacy and zero API costs.
+```bash
+# 1. Clone + secrets
+git clone https://github.com/<you>/private-local-inference.git mts && cd mts
+cp .env.local.example .env.local   # fill in HF_TOKEN, TAILSCALE_AUTHKEY, etc.
 
----
+# 2. Enter nix devShell (pydantic, pytest, hf, julia, tailscale, rathole)
+nix develop
 
-## 📜 The Struggle: 3 Days of "Invisible Friction"
+# 3. Walk the proof-carrying stack L0 → L7. Pulls weights, builds llama.cpp
+#    for this host's GPU only (~5 min on A100), starts llama-server, verifies.
+bash bin/mts-install gemma4
 
-### **Day 1 (04-09): Theoretical Foundations & VRAM Scaling**
-- **Breakthrough:** Using Rust-based `hf` tools to saturate 400MB/s links for model downloads.
-- **Discovery:** Confirmed PCIe bus bottlenecks for >200GB models (GLM-5.1), necessitating a "consultant pattern" (paging from NVMe).
-- **Setup:** Initialized A100 environment and defined the 4-tier model strategy.
+# 4. Put the host on your tailnet (interactive browser auth)
+sudo tailscale up
 
-### **Day 2 (04-10): Networking & IDE Integration**
-- **The Proxy Trap:** Discovered that modern IDEs (Cursor/Zed) require specific `Origin` headers and Nginx proxying for Authorization.
-- **Connectivity:** Spent $30+ in compute time just to bridge Tailscale to the local Ollama instance.
-- **Result:** Successfully bridged the "Sovereign Swarm" to external coding tools via a secure Nginx gateway.
+# 5. Regenerate client configs against the live tailnet DNS name
+python3 bin/mts-generate-configs
+```
 
-### **Day 3 (04-11): The "Small Disk" Crisis & Nix Recovery**
-- **The Trap:** Root partition (`/`) only had 100GB, leading to total system hangs when `ollama create` copied weights.
-- **The Solution:** Implemented the **"Symlink Hash Trick"** to bypass Ollama's copy-on-create behavior by linking directly from the 1TB NVMe (`/mnt/data`).
-- **Dependency Hell:** Solved missing Elixir/Tmux dependencies using `nix-shell`.
-- **Stabilization:** Drafted the [10-Minute Recovery Protocol](04-11/RECOVERY_PLAN.md).
+That's the whole installer. Five commands, one of them interactive (`tailscale up`).
 
----
+## What's running
 
-## 📂 Repository Organization
-- **[04-09/](04-09/):** Initial experiments, `hf` tool benchmarks, and VRAM strategy.
-- **[04-10/](04-10/):** Nginx proxy configurations and Tailscale bridging.
-- **[04-11/](04-11/):** **LATEST STABLE STATE.** Contains the working `session_guardian`, Nix-based startup scripts, and the crucial `RECOVERY_PLAN.md`.
-- **[archive/](archive/):** Previous iterations and pre-refactor snapshots.
+| Thing | Value |
+|---|---|
+| Weights | `gemma-4-31B-it-UD-Q4_K_XL.gguf` + `mmproj-F16.gguf` |
+| Backend | `llama-server` (upstream llama.cpp, sm_80-only CUDA build) |
+| Endpoint | `http://127.0.0.1:11434/v1` locally, `https://<tailnet>/v1` remote |
+| Alias / model id | `gemma-4-31B-it-UD-Q4_K_XL` |
+| API key | `sk-local` (set in `.env.local` as `LLAMA_SERVER_API_KEY`) |
+| Parallel slots | `4` (`GEMMA4_PARALLEL`), 64 K tokens per slot, 256 K total ctx |
 
----
+## Using it
 
-## 🚀 Ready for Tomorrow (April 12)
-To resume the project, follow the **Protocol** in `04-11/RECOVERY_PLAN.md`:
+### From **pi-agent** (default)
 
-1.  **Mount Disk:** Ensure `/mnt/data` is active.
-2.  **Symlink Check:** Verify Gemma 4 is linked in `/mnt/data/ollama/blobs`.
-3.  **Ignition:**
-    ```bash
-    cd 04-11
-    nix-shell -p elixir tmux --run "bash startup.sh"
-    ```
-4.  **Priority:** Finalize the `session_guardian` Elixir orchestrator for durable agentic loops.
+`bin/mts-generate-configs` writes `~/.pi/agent/mts-gemma4.json` with baseURL,
+apiKey, model id, capabilities, and `default: true`. Any pi-agent invocation
+will pick `mts-gemma4` automatically.
 
----
-*Created on 2026-04-11 - End of the 3-day struggle.*
+### From **opencode**
+
+`opencode.json` at the repo root is regenerated from `models.conf` and points
+at the same endpoint.
+
+### Raw curl
+
+```bash
+curl -sS http://127.0.0.1:11434/v1/chat/completions \
+  -H "Authorization: Bearer sk-local" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemma-4-31B-it-UD-Q4_K_XL",
+    "messages": [{"role":"user","content":"one sentence on A100 vs H100"}],
+    "max_tokens": 256
+  }'
+```
+
+## Commands
+
+| Command | What |
+|---|---|
+| `bash bin/mts-install gemma4` | L0 → L7 install walk with proofs at every layer |
+| `bash bin/mts-verify` | Read-only walk, emits JSON `ProofTranscript` |
+| `bash bin/mts-pull-gemma4` | `hf download` weights + mmproj, sha256 gate |
+| `bash bin/mts-build-llama-cpp` | Build llama-server for this host's GPU arch only |
+| `bash bin/mts-serve-gemma4` | Launch llama-server (idempotent, restarts if slot count wrong) |
+| `bash bin/mts-detect-role` | serve (has GPU) vs orchestrator (no GPU) |
+| `python3 bin/mts-generate-configs` | Regenerate `opencode.json` + `~/.pi/agent/mts-gemma4.json` |
+
+## Proof layers
+
+| Layer | Predicate |
+|---|---|
+| L0 env | devShell has pydantic, httpx, hf, tailscale, nvcc |
+| L1 role | 5 s-timeouted `nvidia-smi` → serve or orchestrator |
+| L2 config | `models.conf` parses through pydantic `ModelsConfig` |
+| L3 weights | GGUF ≥ 15 GiB, sha256 pin, no orphan `.lock` siblings |
+| L4 runtime | llama-server `/v1/models` lists the alias |
+| L5 capability | three round-trips: text, vision (PNG), tool call (`get_weather`) |
+| L6 tunnel | HTTPS to Tailscale FQDN in `opencode.json` lists gemma |
+| L7 client | `opencode.json` + `~/.pi/agent/mts-gemma4.json` typecheck |
+
+Spec lives at `openspec/changes/setup-gemma4-31b/`.
+
+## Dated history
+
+Everything from days 04-09, 04-10, 04-11 (the 3-day bring-up struggle, ollama-era
+post-mortems, nginx proxy configs, rathole swarm attempts) is archived under
+`archive/2026-04-14-legacy/`. The lab log for the 04-14 llama-server cut-over
+lives at `archive/experiments/2026-04-14-gemma4-bringup.md`.

@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""T9 — the proof-transcript orchestrator.
+
+Runs pytest on a per-layer selection, gated by the detected role, and emits
+a JSON `ProofTranscript` to stdout plus a human summary to stderr.
+
+Usage:
+    mts-proof-transcript              # read-only (verify mode)
+    mts-proof-transcript --install    # runs bin/mts-* actions for each layer before its proofs
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(REPO))
+
+from tests.schemas import ModelsConfig, ProofResult, ProofTranscript, Role  # noqa: E402
+
+
+LAYERS = [
+    ("env",        "tests/test_l0_env.py",       None),
+    ("role",       "tests/test_l1_role.py",      "mts-detect-role"),
+    ("config",     "tests/test_l2_config.py",    None),
+    ("weights",    "tests/test_l3_weights.py",   "mts-pull-gemma4"),
+    ("runtime",    "tests/test_l4_runtime.py",   "mts-serve-gemma4"),
+    ("capability", "tests/test_l5_capability.py", None),
+    ("tunnel",     "tests/test_l6_tunnel.py",    None),
+    ("client",     "tests/test_l7_client.py",    "mts-generate-configs"),
+]
+
+
+def detect_role() -> Role:
+    detector = REPO / "bin" / "mts-detect-role"
+    if not detector.exists():
+        return Role.orchestrator
+    r = subprocess.run(
+        ["bash", str(detector), "--quiet"], capture_output=True, text=True, timeout=10
+    )
+    try:
+        return Role(r.stdout.strip())
+    except ValueError:
+        return Role.orchestrator
+
+
+def run_action(script: str) -> tuple[bool, str]:
+    path = REPO / "bin" / script
+    if not path.exists():
+        return False, f"missing {path}"
+    try:
+        r = subprocess.run(
+            ["bash", str(path)], capture_output=True, text=True, timeout=900
+        )
+    except subprocess.TimeoutExpired:
+        return False, "timed out after 900s"
+    return r.returncode == 0, (r.stderr[-600:] or r.stdout[-600:]).strip()
+
+
+def run_proof(test_file: str) -> tuple[str, int, str]:
+    t0 = time.monotonic()
+    r = subprocess.run(
+        [sys.executable, "-m", "pytest", test_file, "-q", "--tb=line", "--no-header"],
+        capture_output=True, text=True, timeout=900, cwd=REPO,
+    )
+    dt = int((time.monotonic() - t0) * 1000)
+    code = r.returncode
+    # pytest exit codes: 0 pass, 1 fail, 5 none collected.
+    if code == 0:
+        status = "pass"
+    elif code == 5:
+        status = "skip"
+    else:
+        status = "fail"
+    # Inspect "skipped" / "passed" summary line.
+    tail = (r.stdout + r.stderr).strip().splitlines()[-5:]
+    msg = " | ".join(tail)[:400]
+    return status, dt, msg
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--install", action="store_true",
+                    help="run each layer's action before its proofs")
+    ap.add_argument("--from", dest="from_layer", type=int, default=0)
+    ap.add_argument("--through", type=int, default=7)
+    ap.add_argument("--quiet", "-q", action="store_true")
+    args = ap.parse_args(argv)
+
+    role = detect_role()
+    cfg = ModelsConfig.load()
+    print(f"[proof-transcript] role={role.value} model={cfg.gemma4.file}", file=sys.stderr)
+
+    results: list[ProofResult] = []
+    stopped_early = False
+    for idx, (name, test_file, action) in enumerate(LAYERS):
+        if idx < args.from_layer or idx > args.through:
+            continue
+        if stopped_early:
+            results.append(ProofResult(
+                layer=idx, name=name, status="skip", duration_ms=0,
+                proof_path=test_file, message="skipped (earlier layer red)",
+            ))
+            continue
+
+        # Run action first if --install.
+        if args.install and action:
+            action_path = REPO / "bin" / action
+            if action_path.exists():
+                ok, action_msg = run_action(action)
+                if not ok and name not in ("role", "client"):
+                    # role + client actions are safe to run on any host;
+                    # others are role-gated and may legitimately fail as "skip".
+                    if role is Role.serve and name in ("weights", "runtime"):
+                        print(f"[L{idx} {name}] action failed: {action_msg}", file=sys.stderr)
+
+        status, dt, msg = run_proof(test_file)
+        results.append(ProofResult(
+            layer=idx, name=name, status=status, duration_ms=dt,
+            proof_path=test_file, message=msg,
+        ))
+        if status == "fail":
+            stopped_early = True
+
+    transcript = ProofTranscript(
+        role=role, active_model=cfg.gemma4.file, results=results,
+    )
+    payload = transcript.model_dump(mode="json")
+    if not args.quiet:
+        print(transcript.summary(), file=sys.stderr)
+    print(json.dumps(payload, indent=2))
+    return 0 if transcript.green else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

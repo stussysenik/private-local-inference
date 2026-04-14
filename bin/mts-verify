@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# T9 — read-only walk of the same stack. Runs proofs only, no actions.
+set -euo pipefail
+
+repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || realpath "$(dirname "$0")/..")"
+cd "$repo_root"
+
+bash "$repo_root/bin/mts-detect-role" >/dev/null
+exec python3 "$repo_root/bin/mts-proof-transcript" "$@"

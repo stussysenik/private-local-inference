@@ -3,18 +3,18 @@
   "provider": {
     "mts-gemma4": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "MTS Gemma 4 (Remote)",
+      "name": "MTS Gemma 4 31B (UD-Q4_K_XL)",
       "options": {
-        "baseURL": "https://instance-ub49m4fo-main.tail746f06.ts.net/v1",
+        "baseURL": "http://127.0.0.1:11434/v1",
         "apiKey": "sk-local"
       },
       "models": {
-        "gemma-4-31B-it-Q4_K_M": {
-          "name": "Gemma 4 31B (Q4_K_M)"
+        "gemma-4-31B-it-UD-Q4_K_XL": {
+          "name": "Gemma 4 31B (UD-Q4_K_XL)"
         }
       }
     }
   },
-  "model": "mts-gemma4/gemma-4-31B-it-Q4_K_M",
-  "small_model": "mts-gemma4/gemma-4-31B-it-Q4_K_M"
+  "model": "mts-gemma4/gemma-4-31B-it-UD-Q4_K_XL",
+  "small_model": "mts-gemma4/gemma-4-31B-it-UD-Q4_K_XL"
 }

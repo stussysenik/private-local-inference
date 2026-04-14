@@ -33,3 +33,12 @@ tailscaled.log
 vllm-gateway.log
 *.run
 04-11/result
+
+# MTS scratch dirs
+/tmp/mts/
+.mts-proof/
+.mts/
+
+# Accidental pip stderr captures (pip install '...>=N.N.N' 2> =N.N.N)
+/=[0-9]*
+04-11/=[0-9]*

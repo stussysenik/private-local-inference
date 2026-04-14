@@ -1,0 +1,9 @@
+# Python deps for the proof-carrying install stack.
+# Authoritative source is 04-11/flake.nix (pythonEnv). This file is for
+# non-Nix consumers (CI runners, quick one-off machines).
+pydantic>=2.12
+pytest>=9.0
+httpx>=0.28
+huggingface-hub>=0.30
+hf-transfer>=0.1.8
+rich>=13.0

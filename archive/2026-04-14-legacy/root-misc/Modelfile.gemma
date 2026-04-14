@@ -1,0 +1,6 @@
+FROM /home/ubuntu/models/gemma-4-31B-it-UD-Q4_K_XL.gguf
+ADAPTER /home/ubuntu/models/mmproj-F16.gguf
+PARAMETER num_ctx 262144
+PARAMETER num_gpu 999
+PARAMETER temperature 0.6
+PARAMETER top_p 0.95

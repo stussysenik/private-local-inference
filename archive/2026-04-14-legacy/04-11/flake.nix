@@ -155,11 +155,28 @@ JSON
 
         modelConfig = {
           name = "gemma-4-31B-it";
-          quant = "Q4_K_M";
+          quant = "UD-Q4_K_XL";
           ctx = 262144;
           port = 11434;
           tunnelPort = 11435;
+          hfRepo = "unsloth/gemma-4-31B-it-GGUF";
+          hfFile = "gemma-4-31B-it-UD-Q4_K_XL.gguf";
+          mmprojFile = "mmproj-gemma-4-31B-F16.gguf";
         };
+
+        # ════════════════════════════════════════════════════════════════════
+        # LANGUAGE TOOLCHAINS (L0 env layer)
+        # ════════════════════════════════════════════════════════════════════
+        # Python 3.12 with pytest/pydantic/httpx for proof-carrying tests.
+        # huggingface-hub + hf-transfer for 400MB/s model downloads.
+        pythonEnv = pkgs.python312.withPackages (ps: with ps; [
+          pytest
+          pydantic
+          httpx
+          huggingface-hub
+          hf-transfer
+          rich
+        ]);
 
         # ════════════════════════════════════════════════════════════════════
         # REMOTE INFERENCE SCRIPT
@@ -288,17 +305,45 @@ EOF
         '';
 
         # ════════════════════════════════════════════════════════════════════
-        # UNIFIED MTS COMMAND (up, down, status, logs)
+        # UNIFIED MTS COMMAND
         # ════════════════════════════════════════════════════════════════════
+        # Legacy: up/down/status/logs   (llama-server via mts-remote)
+        # New:    install/verify/pull/serve/zr   (proof-carrying Gemma 4 stack)
         mtsUnified = pkgs.writeShellScriptBin "mts" ''
           #!/bin/bash
-          CMD="''${1:-up}"
+          set -euo pipefail
+          CMD="''${1:-help}"
+          shift || true
+          REPO="$(git rev-parse --show-toplevel 2>/dev/null || realpath "$(dirname "$0")/..")"
           case "$CMD" in
-            up) exec ${remoteScript}/bin/mts-remote ;;
-            down) pkill -f llama-server; pkill -f rathole; echo "Stopped." ;;
-            status) pgrep -f llama-server >/dev/null && echo "Inference: RUNNING" || echo "Inference: STOPPED" ;;
-            logs) exec tail -f /tmp/mts-swarm/inference.log ;;
-            *) echo "Usage: mts {up|down|status|logs}" ;;
+            # === new proof-carrying stack ===
+            install)   exec bash "$REPO/bin/mts-install"          "$@" ;;
+            verify)    exec bash "$REPO/bin/mts-verify"           "$@" ;;
+            pull)      exec bash "$REPO/bin/mts-pull-gemma4"      "$@" ;;
+            serve)     exec bash "$REPO/bin/mts-serve-gemma4"     "$@" ;;
+            role)      exec bash "$REPO/bin/mts-detect-role"      "$@" ;;
+            zr)        exec python3 "$REPO/bin/mts-generate-configs" "$@" ;;
+            test)      exec python3 -m pytest "$REPO/tests/" "$@" ;;
+            # === legacy llama-server swarm ===
+            up)        exec ${remoteScript}/bin/mts-remote ;;
+            down)      pkill -f llama-server 2>/dev/null; pkill -f rathole 2>/dev/null; echo "Stopped." ;;
+            status)    pgrep -f llama-server >/dev/null && echo "Inference: RUNNING" || echo "Inference: STOPPED" ;;
+            logs)      exec tail -f /tmp/mts-swarm/inference.log ;;
+            help|*)
+              cat <<EOF
+mts — MTS local inference swarm
+  Proof-carrying stack (recommended):
+    mts install gemma4   walk L0..L7 running actions + proofs
+    mts verify           read-only walk; emit JSON proof transcript
+    mts pull             download Gemma 4 31B UD-Q4_K_XL weights
+    mts serve            start Ollama with Gemma 4 (requires serve role)
+    mts role             detect serve vs orchestrator
+    mts zr               regenerate opencode.json + ~/.pi from models.conf
+    mts test [pytest]    run the pytest suite directly
+  Legacy llama-server swarm:
+    mts up | down | status | logs
+EOF
+              ;;
           esac
         '';
 
@@ -335,10 +380,17 @@ EOF
             pkgs.curl
             pkgs.jq
             pkgs.git
+            # L0 proof-carrying toolchain
+            pythonEnv
+            pkgs.ruff
+            pkgs.julia-bin
+            pkgs.ollama
           ];
           shellHook = ''
+            export PYTHONPATH="$PWD:''${PYTHONPATH:-}"
+            export HF_HUB_ENABLE_HF_TRANSFER=1
             echo "🔥 MTS SWARM UNIFIED v${version}"
-            echo "Commands: mts, mts-local, setup-exa, agent-config"
+            echo "Commands: mts, mts-local, setup-exa, zr, mts install gemma4, mts verify"
           '';
         };
       }) // {

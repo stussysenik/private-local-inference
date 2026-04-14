@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""T8 — L7 action: regenerate opencode.json (and ~/.pi/agent/mcp.json) from
+validated models.conf. This is what `zr` should have been doing all along.
+
+Contract:
+  - models.conf must parse through tests.schemas.ModelsConfig (L2 gate).
+  - opencode.json lives at repo root and references the gemma4 model id.
+  - The Tailscale FQDN stays under user control: we never invent one, we
+    preserve whatever baseURL is already in opencode.json unless the caller
+    passes --base-url.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(REPO))
+
+from tests.schemas import MODELS_CONF, OPENCODE_JSON, ModelsConfig  # noqa: E402
+
+
+LOCALHOST_BASE = "http://127.0.0.1:11434/v1"
+
+
+def tailscale_base_url() -> str | None:
+    """Return https://<Self.DNSName>/v1 if tailscale is up and authenticated.
+
+    Tailnet hostname is per-rental on ephemeral VMs, so we never hardcode it.
+    Returns None if tailscale is missing, not logged in, or the query times out.
+    """
+    ts = shutil.which("tailscale")
+    if ts is None:
+        return None
+    try:
+        r = subprocess.run(
+            [ts, "status", "--json"], capture_output=True, text=True, timeout=5
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        data = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return None
+    dns_name = (data.get("Self") or {}).get("DNSName", "").rstrip(".")
+    backend = data.get("BackendState", "")
+    if backend != "Running" or not dns_name:
+        return None
+    return f"https://{dns_name}/v1"
+
+
+def build_opencode(cfg: ModelsConfig, base_url: str) -> dict:
+    model_id = cfg.gemma4.file.removesuffix(".gguf")
+    return {
+        "$schema": "https://opencode.ai/config.json",
+        "provider": {
+            "mts-gemma4": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": f"MTS Gemma 4 31B ({cfg.gemma4.quant.value})",
+                "options": {
+                    "baseURL": base_url,
+                    "apiKey": "sk-local",
+                },
+                "models": {
+                    model_id: {
+                        "name": f"Gemma 4 31B ({cfg.gemma4.quant.value})",
+                    },
+                },
+            },
+        },
+        "model": f"mts-gemma4/{model_id}",
+        "small_model": f"mts-gemma4/{model_id}",
+    }
+
+
+def existing_base_url() -> str | None:
+    if not OPENCODE_JSON.exists():
+        return None
+    try:
+        data = json.loads(OPENCODE_JSON.read_text())
+        return data["provider"]["mts-gemma4"]["options"]["baseURL"]
+    except (KeyError, json.JSONDecodeError):
+        return None
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="Regenerate opencode.json from models.conf")
+    ap.add_argument("--base-url", default=None, help="override baseURL for mts-gemma4")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+
+    cfg = ModelsConfig.load(MODELS_CONF)
+    print(f"[zr] models.conf OK: active={cfg.active} quant={cfg.gemma4.quant.value}")
+
+    # Resolution order: explicit --base-url > live tailscale Self.DNSName >
+    # previous opencode.json value > localhost. We never invent a stale tailnet
+    # hostname — prior attempts hardcoded one and it was wrong every rental.
+    base_url = args.base_url
+    source = "cli"
+    if base_url is None:
+        base_url = tailscale_base_url()
+        if base_url:
+            source = "tailscale"
+    if base_url is None:
+        base_url = existing_base_url()
+        if base_url:
+            source = "opencode.json"
+    if base_url is None:
+        base_url = LOCALHOST_BASE
+        source = "fallback"
+    if not base_url.rstrip("/").endswith("/v1"):
+        base_url = base_url.rstrip("/") + "/v1"
+    print(f"[zr] baseURL source={source}")
+
+    opencode = build_opencode(cfg, base_url)
+    pretty = json.dumps(opencode, indent=2) + "\n"
+    if args.dry_run:
+        print(pretty)
+        return 0
+    OPENCODE_JSON.write_text(pretty)
+    print(f"[zr] wrote {OPENCODE_JSON} (baseURL={base_url})")
+
+    pi_dir = Path.home() / ".pi/agent"
+    pi_cfg = pi_dir / "mts-gemma4.json"
+    pi_dir.mkdir(parents=True, exist_ok=True)
+    model_id = cfg.gemma4.file.removesuffix(".gguf")
+    pi_payload = {
+        "provider": "mts-gemma4",
+        "baseURL": base_url,
+        "apiKey": "sk-local",
+        "model": f"mts-gemma4/{model_id}",
+        "model_id": model_id,
+        "default": True,
+        "capabilities": ["completion", "tool_use", "vision"],
+        "context_window": cfg.gemma4.ctx,
+    }
+    pi_cfg.write_text(json.dumps(pi_payload, indent=2) + "\n")
+    print(f"[zr] wrote {pi_cfg}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

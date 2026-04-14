@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Build llama.cpp from HEAD with gemma4 support, targeted at this host's GPU.
+#
+# Why this exists: ollama <=0.20.7 cannot load LLM_ARCH_GEMMA4, so the serving
+# backend must be llama-server from upstream llama.cpp. The stock build script
+# compiles CUDA kernels for ~9 architectures (sm_50..sm_120a), which is ~9x
+# slower than we need. This script detects the live GPU compute capability and
+# targets only that arch, cutting a cold build from ~45 min to ~5-10 min on
+# 8 vCPU.
+#
+# Idempotent: re-running is a no-op if the binary already exists.
+# Emits `LLAMA_SERVER_BIN=<path>` on stdout for eval'ing from caller scripts.
+set -euo pipefail
+
+repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || realpath "$(dirname "$0")/..")"
+
+log() { printf '[mts-build-llama-cpp] %s\n' "$*" >&2; }
+
+work="${MTS_LLAMA_CPP_DIR:-$repo_root/.mts/llama.cpp}"
+bin="$work/build/bin/llama-server"
+
+if [ -x "$bin" ]; then
+    log "already built: $bin"
+    echo "LLAMA_SERVER_BIN=$bin"
+    exit 0
+fi
+
+# CUDA toolkit on Thunder lives at /usr/local/cuda but isn't on PATH by default.
+# Also prepend /usr/local/cuda/lib64 to LIBRARY_PATH + LD_LIBRARY_PATH so the
+# linker can resolve libcudart.so.12 / libcublas.so.12 when linking
+# libggml-cuda.so and llama-server — without this, the build gets to 100% of
+# the compile step then dies at link time on undefined references.
+export PATH="/usr/local/cuda/bin:$PATH"
+export LIBRARY_PATH="/usr/local/cuda/lib64:${LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}"
+if ! command -v nvcc >/dev/null 2>&1; then
+    log "FATAL: nvcc not found. Install CUDA toolkit (/usr/local/cuda/bin)."
+    exit 2
+fi
+if ! command -v cmake >/dev/null 2>&1; then
+    log "FATAL: cmake missing. apt install -y cmake ninja-build build-essential"
+    exit 2
+fi
+
+# Detect GPU compute capability with a hard 5s timeout — Thunder's nvidia-smi
+# wrapper can block for minutes waiting for GPU capacity. See experiment log.
+sm=""
+if command -v nvidia-smi >/dev/null 2>&1; then
+    cap=$(timeout 5 nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d '. ' || true)
+    if [ -n "${cap:-}" ]; then
+        sm="$cap"
+        log "detected compute capability sm_$sm"
+    fi
+fi
+sm="${sm:-80}"  # A100 default
+log "building CUDA kernels for sm_$sm only (skipping other archs — ~9x faster)"
+
+mkdir -p "$(dirname "$work")"
+if [ ! -d "$work/.git" ]; then
+    log "cloning llama.cpp HEAD into $work..."
+    git clone --depth 1 https://github.com/ggerganov/llama.cpp.git "$work"
+else
+    log "updating existing clone"
+    git -C "$work" fetch --depth 1 origin HEAD
+    git -C "$work" reset --hard FETCH_HEAD
+fi
+
+# Sanity: confirm gemma4 support is actually in the tree before a long build.
+if ! grep -q "LLM_ARCH_GEMMA4" "$work/src/llama-arch.h" 2>/dev/null; then
+    log "FATAL: upstream HEAD missing LLM_ARCH_GEMMA4 — aborting before wasting compile time"
+    exit 3
+fi
+
+log "configuring (sm_$sm, CURL off, no tests, no examples)..."
+cmake -B "$work/build" -S "$work" \
+    -DGGML_CUDA=ON \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CUDA_ARCHITECTURES="$sm" \
+    -DLLAMA_CURL=OFF \
+    -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_BUILD_EXAMPLES=OFF >&2
+
+log "building llama-server + llama-cli + llama-mtmd-cli..."
+cmake --build "$work/build" --config Release -j"$(nproc)" \
+    --target llama-server llama-cli llama-mtmd-cli >&2
+
+if [ ! -x "$bin" ]; then
+    log "FATAL: expected binary not built at $bin"
+    exit 4
+fi
+log "GREEN: $bin"
+echo "LLAMA_SERVER_BIN=$bin"

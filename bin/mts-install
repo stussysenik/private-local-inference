@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# T9 — one command that walks the stack bottom-up, running each layer's
+# action followed by its proof. Stops at the first red layer with a loud
+# pointer to the failing proof file.
+#
+# Usage: mts install gemma4
+set -euo pipefail
+
+repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || realpath "$(dirname "$0")/..")"
+cd "$repo_root"
+
+target="${1:-gemma4}"
+if [ "$target" != "gemma4" ]; then
+    echo "only 'gemma4' is supported right now" >&2
+    exit 2
+fi
+
+bash "$repo_root/bin/mts-detect-role"
+
+# Pre-build llama.cpp on serve hosts. Running this outside the proof-transcript
+# keeps its output live and avoids the per-layer 900s timeout, which a cold
+# CUDA build can exceed on 8 vCPU.
+role="$(cat /tmp/mts/role.json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["role"])' 2>/dev/null || echo orchestrator)"
+if [ "$role" = "serve" ]; then
+    bash "$repo_root/bin/mts-build-llama-cpp" >&2 || {
+        echo "[mts install] build failed — see output above" >&2
+        exit 3
+    }
+fi
+
+exec python3 "$repo_root/bin/mts-proof-transcript" --install

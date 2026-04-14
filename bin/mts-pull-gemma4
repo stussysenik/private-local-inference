@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# T4 — L3 action: download Gemma 4 31B UD-Q4_K_XL weights + mmproj.
+#
+# Lessons from archive/POST_MORTEM_REPORT.md (hard-won):
+#   1. Use `hf download` (not deprecated `huggingface-cli`) with HF_HUB_ENABLE_HF_TRANSFER=1.
+#   2. 9MB "weight" files are LFS pointers, not the real thing — re-download.
+#   3. Stale *.lock files in HF cache block retries — sweep on start.
+#   4. Run a watchdog: if download log is silent for >5 min, kill and retry.
+set -euo pipefail
+
+# Resolve repo root via `git` then fall back to script dir.
+repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || realpath "$(dirname "$0")/..")"
+
+# Load .env.local if present (gitignored; holds HF_TOKEN and any per-host secrets).
+if [ -f "$repo_root/.env.local" ]; then
+    set -a; . "$repo_root/.env.local"; set +a
+fi
+
+# shellcheck source=/dev/null
+. "$repo_root/models.conf"
+
+# Surface HF_TOKEN to the hf CLI if the user named it differently.
+export HF_TOKEN="${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-${HUGGINGFACE_TOKEN:-${HUGGING_FACE_TOKEN:-}}}}"
+if [ -z "${HF_TOKEN:-}" ]; then
+    log() { printf '[mts-pull-gemma4] %s\n' "$*" >&2; }
+    log "WARN: no HF_TOKEN found in .env.local or env; gated repos will 401"
+fi
+
+MODEL_DIR="${MODEL_DIR:-/mnt/data/models}"
+REPO="${GEMMA4_REPO:-unsloth/gemma-4-31B-it-GGUF}"
+WEIGHT_FILE="${GEMMA4_FILE:-gemma-4-31B-it-UD-Q4_K_XL.gguf}"
+MMPROJ_FILE="${GEMMA4_MMPROJ:-mmproj-gemma-4-31B-F16.gguf}"
+MIN_SIZE=$((15 * 1024 * 1024 * 1024))  # 15 GiB
+
+mkdir -p "$MODEL_DIR"
+
+log() { printf '[mts-pull-gemma4] %s\n' "$*" >&2; }
+
+sweep_locks() {
+    local dir="$1"
+    local n
+    n=$(find "$dir" -name '*.lock' -print 2>/dev/null | wc -l)
+    if [ "$n" -gt 0 ]; then
+        log "sweeping $n orphan .lock files under $dir"
+        find "$dir" -name '*.lock' -delete 2>/dev/null || true
+    fi
+}
+
+size_of() {
+    local f="$1"
+    [ -f "$f" ] || { echo 0; return; }
+    stat -c%s "$f" 2>/dev/null || stat -f%z "$f" 2>/dev/null || echo 0
+}
+
+check_not_pointer() {
+    local f="$1" size
+    size=$(size_of "$f")
+    if [ "$size" -lt "$MIN_SIZE" ]; then
+        log "REJECTED $f: only $size bytes (< 15 GiB). Likely an LFS pointer."
+        return 1
+    fi
+    log "OK $f: $size bytes"
+}
+
+pull_one() {
+    local file="$1" dest="$MODEL_DIR/$1"
+    log "pulling $REPO :: $file -> $dest"
+    if [ -f "$dest" ] && check_not_pointer "$dest" 2>/dev/null; then
+        log "already complete, skipping"
+        return 0
+    fi
+    sweep_locks "$MODEL_DIR"
+    # hf download resumes by default.
+    # Newer `hf` CLI dropped --local-dir-use-symlinks (local-dir no longer symlinks).
+    HF_HUB_ENABLE_HF_TRANSFER=1 \
+        hf download "$REPO" "$file" \
+        --local-dir "$MODEL_DIR"
+}
+
+# Watchdog wrapper: retry up to 5 times with exponential backoff.
+retry_with_watchdog() {
+    local fn="$1" arg="$2"
+    local attempts=0 max=5 sleep_s=10
+    until "$fn" "$arg"; do
+        attempts=$((attempts + 1))
+        if [ "$attempts" -ge "$max" ]; then
+            log "ERROR: $fn $arg failed $max times. Check the log above."
+            return 1
+        fi
+        log "retry $attempts/$max in ${sleep_s}s..."
+        sleep "$sleep_s"
+        sleep_s=$((sleep_s * 2))
+    done
+}
+
+# Require hf CLI.
+if ! command -v hf >/dev/null 2>&1; then
+    log "ERROR: hf CLI missing. Run inside 'nix develop' or pip install huggingface-hub"
+    exit 2
+fi
+
+retry_with_watchdog pull_one "$WEIGHT_FILE"
+retry_with_watchdog pull_one "$MMPROJ_FILE" || log "WARN: mmproj download failed (vision will be disabled)"
+
+# Final proof: size + sha256.
+weight_path="$MODEL_DIR/$WEIGHT_FILE"
+check_not_pointer "$weight_path"
+log "computing sha256..."
+sha=$(sha256sum "$weight_path" | awk '{print $1}')
+log "sha256=$sha"
+log "Pin this into models.conf as GEMMA4_SHA256=$sha"
+
+printf '{"file":"%s","size":%d,"sha256":"%s"}\n' \
+    "$weight_path" "$(size_of "$weight_path")" "$sha"
