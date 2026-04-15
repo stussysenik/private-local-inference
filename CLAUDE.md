@@ -1,36 +1,29 @@
 # MTS Recipe — Local Inference System
 
-**VERSION: 2.2.0** — proof-carrying install stack for Gemma 4 31B UD-Q4_K_XL
-on `llama-server` (upstream llama.cpp), with parallel slots for concurrent agents.
+**VERSION: 2.3.0** — proof-carrying "no time" setup for Gemma 4 31B
 
-## Hard constraints
-
-- **Gemma 4 is non-negotiable.** Do not propose model substitutes. Only the
-  runtime (llama-server vs ollama vs vLLM) is negotiable, and llama-server is
-  the current winner because ollama ≤ 0.20.7 cannot load `LLM_ARCH_GEMMA4`.
-- **Default client surface is pi-agent.** `bin/mts-generate-configs` writes
-  `~/.pi/agent/mts-gemma4.json` with `default: true`. opencode.json is a mirror.
-- **Ephemeral compute.** Every session starts from `git clone` on a fresh
-  rental. Nothing persists between rentals except what is tracked in git.
-
-## One source of truth
-
-- `models.conf` is the only user-editable config. Everything else is generated.
-- `bin/mts-generate-configs` regenerates `opencode.json` + `~/.pi/agent/mts-gemma4.json`.
-- Spec lives in `openspec/changes/setup-gemma4-31b/` — run `openspec show setup-gemma4-31b`.
-- 04-09, 04-10, 04-11 (ollama-era, rathole swarm) are archived under
-  `archive/2026-04-14-legacy/`. Do not add new work there.
-
-## Fewest commands on a fresh rental
+## 🚀 "No Time" Setup (Fresh Rental)
 
 ```bash
 git clone <repo> mts && cd mts
 cp .env.local.example .env.local   # HF_TOKEN, TAILSCALE_AUTHKEY, LLAMA_SERVER_API_KEY
 nix develop
-bash bin/mts-install gemma4        # L0 → L7, halts red
-sudo tailscale up                  # interactive browser auth
-python3 bin/mts-generate-configs   # pick up live tailnet DNS name
+sudo tailscale up                  # interactive or via TAILSCALE_AUTHKEY
+bash bin/mts-install gemma4        # L0 → L7, builds + pulls + serves + verifies
 ```
+
+## Hard constraints
+
+- **Gemma 4 is non-negotiable.**
+- **Default client surface is pi-agent.** `bin/mts-generate-configs` writes
+  `~/.pi/agent/mts-gemma4.json` with `default: true`.
+- **Ephemeral compute.** Every session starts from `git clone`.
+
+## One source of truth
+
+- `models.conf` is the only user-editable config.
+- `bin/mts-generate-configs` regenerates `opencode.json` + `~/.pi/agent/mts-gemma4.json`.
+- Archive lives in `archive/` (dated history from 04-09 to 04-15).
 
 ## Commands
 
