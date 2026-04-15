@@ -35,6 +35,26 @@ alias_name="${WEIGHT_FILE%.gguf}"
 
 log() { printf '[mts-serve-gemma4] %s\n' "$*" >&2; }
 
+# If the host is on a tailnet, publish localhost:$PORT as HTTPS on the tailnet
+# via `tailscale serve`. This is what makes pi-agent / opencode on a laptop
+# reach the model by its *.ts.net DNS name without touching nginx or certs.
+# Idempotent: only (re)configures if the live serve config doesn't already
+# point at our port. Requires a tailscale daemon that's logged in; silent
+# no-op otherwise.
+expose_via_tailnet() {
+    command -v tailscale >/dev/null 2>&1 || return 0
+    tailscale status >/dev/null 2>&1 || return 0
+    local target="http://127.0.0.1:${PORT}"
+    if tailscale serve status 2>/dev/null | grep -q "proxy ${target}"; then
+        log "tailscale serve already proxying ${target}"
+        return 0
+    fi
+    log "publishing ${target} via tailscale serve (HTTPS on 443)"
+    sudo -n tailscale serve --bg "${target}" >&2 2>/dev/null \
+        || tailscale serve --bg "${target}" >&2 2>/dev/null \
+        || log "WARN: tailscale serve failed (need sudo?) — run manually: sudo tailscale serve --bg ${target}"
+}
+
 if [ ! -f "$weight_path" ]; then
     log "FATAL: weights missing at $weight_path. Run 'mts pull gemma4' first."
     exit 2
@@ -68,6 +88,7 @@ if curl -fsS "http://${HOST}:${PORT}/v1/models" 2>/dev/null \
                  | python3 -c 'import json,sys; print(json.load(sys.stdin).get("total_slots",1))' 2>/dev/null || echo 1)
     if [ "$live_slots" -ge "$NP" ]; then
         log "already serving $alias_name on :$PORT (slots=$live_slots)"
+        expose_via_tailnet
         printf '{"alias":"%s","endpoint":"http://%s:%s/v1","slots":%s}\n' "$alias_name" "$HOST" "$PORT" "$live_slots"
         exit 0
     fi
@@ -119,6 +140,7 @@ for _ in $(seq 1 60); do
     if curl -fsS "http://${HOST}:${PORT}/v1/models" 2>/dev/null \
          | grep -q "\"$alias_name\""; then
         log "GREEN: $alias_name on http://${HOST}:${PORT}/v1 (parallel=$NP, ctx=$CTX)"
+        expose_via_tailnet
         printf '{"alias":"%s","endpoint":"http://%s:%s/v1","slots":%s,"ctx":%s}\n' "$alias_name" "$HOST" "$PORT" "$NP" "$CTX"
         exit 0
     fi

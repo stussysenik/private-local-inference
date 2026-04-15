@@ -14,18 +14,31 @@ cp .env.local.example .env.local   # fill in HF_TOKEN, TAILSCALE_AUTHKEY, etc.
 # 2. Enter nix devShell (pydantic, pytest, hf, julia, tailscale, rathole)
 nix develop
 
-# 3. Walk the proof-carrying stack L0 → L7. Pulls weights, builds llama.cpp
-#    for this host's GPU only (~5 min on A100), starts llama-server, verifies.
-bash bin/mts-install gemma4
+# 3. Put the host on your tailnet first (so step 4 can auto-publish)
+sudo tailscale up --accept-routes --ssh
 
-# 4. Put the host on your tailnet (interactive browser auth)
-sudo tailscale up
+# 4. Walk the proof-carrying stack L0 → L7. Pulls weights, builds llama.cpp
+#    for this host's GPU only (~5 min on A100), starts llama-server,
+#    auto-publishes via `tailscale serve` if the tailnet is up, verifies.
+bash bin/mts-install gemma4
 
 # 5. Regenerate client configs against the live tailnet DNS name
 python3 bin/mts-generate-configs
 ```
 
 That's the whole installer. Five commands, one of them interactive (`tailscale up`).
+After step 4, `https://<your-host>.<tailnet>.ts.net/v1` is live from any tailnet peer
+(laptop, phone, another rental). No nginx, no certs, no port-forwarding.
+
+### Userspace networking note
+
+On container rentals (Thunder, Modal, some Lambda images) tailscaled runs with
+`--tun=userspace-networking` because there's no `/dev/net/tun`. Inbound from
+peers works fine (`tailscale serve` accepts and forwards). Outbound from the
+serve host itself to its own tailnet IP needs the SOCKS5 proxy on
+`localhost:1055`, e.g. `curl --socks5-hostname localhost:1055 https://...`.
+This only matters when you're debugging the tunnel from the server — your
+laptop uses kernel-mode tailscale and just works.
 
 ## What's running
 
